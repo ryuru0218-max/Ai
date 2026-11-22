@@ -304,7 +304,7 @@ async def save_cloud_backup(guild_or_bot):
             if target_ch: break
         if not target_ch: return False, "バックアップチャンネル未検出"
         states_dump = {str(cid): {k: (st.get(k, [])[-50:] if isinstance(st.get(k), list) else st.get(k)) for k in ["base_mode", "rp_mode", "ai_engine", "count", "vocab", "learned_facts", "todos", "stress", "affection"]} for cid, st in channels_state.items()}
-        raw = json.dumps({"states": states_dump, "dungeons": {str(k): v for k, v in active_dungeons.items()}, "taboo": taboo_counts, "convo": cv_export(), "menu": menu_export()}, ensure_ascii=False).encode("utf-8")
+        raw = json.dumps({"states": states_dump, "dungeons": {str(k): v for k, v in active_dungeons.items()}, "taboo": taboo_counts, "convo": cv_export(), "menu": menu_export(), "taboo_guild": taboo_guild}, ensure_ascii=False).encode("utf-8")
         comp, sha = gzip.compress(raw), hashlib.sha256(raw).hexdigest()
         await target_ch.send(f"📦 `POCHI_CLOUD_SAVE` | SHA256:`{sha}` | {datetime.now(JST).strftime('%Y-%m-%d %H:%M JST')}", file=discord.File(io.BytesIO(comp), filename="pochi_state.json.gz"))
         return True, f"#{target_ch.name} にクラウドセーブ完了"
@@ -321,6 +321,7 @@ async def load_cloud_backup():
                     for cid_s, st in data.get("states", {}).items(): get_state(int(cid_s)).update(st)
                     for cid_s, dg in data.get("dungeons", {}).items(): active_dungeons[int(cid_s)] = dg
                     taboo_counts.update(data.get("taboo", {}))
+                    taboo_guild.update(data.get("taboo_guild", {}))
                     cv_import(data.get("convo", {}))
                     menu_import(data.get("menu", {}))
                     return True
@@ -753,11 +754,6 @@ def _taboo_build(word, exempt_tail=""):
 # 1語目(ｶｰﾍﾟｯ)だけ、直後が「ﾄ」(= 半角の『カーペット』)なら対象外（誤爆防止）
 TABOO_REGEXES = [(w, _taboo_build(w, "\uff84" if i == 0 else "")) for i, w in enumerate(TABOO_WORDS)]
 
-def taboo_detect(text):
-    if not text: return None
-    for w, rx in TABOO_REGEXES:
-        if rx.search(text): return w
-    return None
 
 # ---------- 状態 ----------
 taboo_counts = {}            # "gid:uid" -> {gid, uid, n(現在), ever(累計), name, last}
@@ -772,10 +768,6 @@ taboo_misc = {"last_save": 0.0}
 
 def _tkey(gid, uid): return f"{gid}:{uid}"
 
-def taboo_rec(gid, uid, name=""):
-    r = taboo_counts.setdefault(_tkey(gid, uid), {"gid": gid, "uid": uid, "n": 0, "ever": 0, "name": name, "last": ""})
-    if name: r["name"] = name
-    return r
 
 def taboo_add(gid, uid, name="", amount=1):
     r = taboo_rec(gid, uid, name)
@@ -962,41 +954,14 @@ TABOO_FORTUNE_ITEMS = ["お札（効かない）", "塩（なぜか甘い）", "
 TABOO_FORTUNE_OMENS = ["今夜、画面の端で何かが動く", "明日、通知が1件だけ多く鳴る", "3日以内に、誰かが{name}の話をする（たぶん悪い話）", "次に打つ文章の1文字目が、勝手に変わる", "夜道で、足音が1つ多い"]
 
 # ---------- 実行コンテキスト ----------
-class TabooCtx:
-    def __init__(self, guild, channel, member, n, dry=False):
-        self.guild, self.channel, self.member, self.dry = guild, channel, member, dry
-        self.name = taboo_safe_name(member)
-        self.skip_sentence = False
-        self.no = taboo_total_ever() + (1 if dry else 0)
-        self.n = n
-        self._retier()
-
-    def _retier(self):
-        self.tier = taboo_tier(self.n)
-        self.title = TABOO_TITLES[self.tier]
-
-    def set_n(self, value, ever_add=0):
-        if self.dry: self.n = max(0, value)
-        else:
-            r = taboo_rec(self.guild.id, self.member.id, self.name)
-            r["n"] = max(0, value); r["ever"] += ever_add
-            self.n = r["n"]
-        self._retier()
-
-    def adjust(self, delta):
-        if delta: self.set_n(self.n + delta, delta if delta > 0 else 0)
-
-    def fmt(self, text):
-        return (text.replace("{name}", self.name).replace("{n}", str(self.n)).replace("{title}", self.title)
-                    .replace("{time}", datetime.now(JST).strftime("%H:%M:%S"))
-                    .replace("{channel}", str(getattr(self.channel, "name", "DM")))
-                    .replace("{no}", f"{self.no:04d}"))
 
 # ---------- 送信ヘルパー ----------
-async def taboo_send(ch, content=None, embed=None, file=None, mention=None, everyone=False):
+async def taboo_send(ch, content=None, embed=None, file=None, mention=None, everyone=False, view=None):
     try:
         am = discord.AllowedMentions(everyone=everyone, roles=False, users=([mention] if mention else False), replied_user=False)
-        return await ch.send(content=content, embed=embed, file=file, allowed_mentions=am)
+        kw = {"content": content, "embed": embed, "file": file, "allowed_mentions": am}
+        if view is not None: kw["view"] = view
+        return await ch.send(**kw)
     except Exception as e:
         print(f"[TABOO] send失敗: {e}"); return None
 
@@ -1012,14 +977,6 @@ def taboo_broadcast_targets(guild):
         if p.view_channel and p.send_messages: out.append(c)
     return out[:TABOO_MAX_CHANNELS]
 
-async def taboo_broadcast(guild, content=None, embed=None, everyone=False):
-    """サーバー内の全テキストチャンネルへ同時放送"""
-    targets, sem = taboo_broadcast_targets(guild), asyncio.Semaphore(4)
-    async def one(c):
-        async with sem:
-            await taboo_send(c, content=content, embed=embed, everyone=everyone)
-    await asyncio.gather(*(one(c) for c in targets))
-    return len(targets)
 
 # ---------- 刑の執行 ----------
 def taboo_can_touch(guild, member):
@@ -1133,13 +1090,6 @@ async def scene_countdown(tc):
         await asyncio.sleep(1.2)
     await taboo_edit(msg, content="💥 **0** 💥\n" + tc.fmt(random.choice(TABOO_COUNTDOWN_VERDICTS)))
 
-async def scene_wanted(tc):
-    avatar = None
-    with contextlib.suppress(Exception): avatar = await tc.member.display_avatar.replace(size=256).read()
-    bounty = 500 + tc.n * tc.n * 1000
-    img = await asyncio.to_thread(render_wanted_poster_bytes, tc.n, bounty, avatar)
-    await taboo_send(tc.channel, content=tc.fmt("📜 **【指名手配】{name}**（{title}）\n懸賞金 **") + f"{bounty:,}" + tc.fmt("** G ／ 違反 **{n}** 回\n見かけたら、**そっとスクショ**してください。"),
-                     file=discord.File(io.BytesIO(img), "wanted.png"))
 
 async def scene_fortune(tc):
     emb = discord.Embed(title=tc.fmt("🔮 禁忌の神託：{name} の運勢"), color=discord.Color.purple())
@@ -1164,7 +1114,7 @@ async def scene_court(tc):
         tc.skip_sentence = True
         await taboo_send(ch, content="⚖️ **判決：執行猶予。** 被告は**今回に限り**、刑の執行を免れる。ただし**次はない**。")
     else:
-        tc.adjust(-1); tc.skip_sentence = True
+        tc.adjust(-1); tc.skip_sentence = True; taboo_ach_hook(tc, "acquit")
         await taboo_send(ch, content=tc.fmt("⚖️ **判決：無罪。** ……え？ 無罪？ 裁判長、本気ですか。\n違反を **1回** 取り消す。**{name}は運が良かった。**（現在 {n}回）"))
 
 async def scene_gacha(tc):
@@ -1199,7 +1149,7 @@ async def scene_confession(tc):
     taboo_confess_waiters.pop(key, None)
     r = random.random()
     if r < 0.65:
-        tc.adjust(-1); tc.skip_sentence = True
+        tc.adjust(-1); tc.skip_sentence = True; taboo_ach_hook(tc, "confess")
         await taboo_send(tc.channel, content=tc.fmt("🕯️ ……受理しました。**許します。** 違反を1回取り消します。（現在 {n}回）"))
     elif r < 0.85:
         await taboo_send(tc.channel, content="🕯️ ……受理はしました。ですが、**許すとは言っていません。**")
@@ -1276,6 +1226,7 @@ async def scene_amnesty(tc):
     for uid, v in victims.items():
         add = min(10, 2 * v["count"])
         nn = taboo_add(gid, uid, v["name"], add)
+        if not tc.dry: taboo_grant(gid, uid, "trapped", v["name"])
         mem = tc.guild.get_member(uid)
         if mem: await taboo_try_timeout(tc.guild, mem, 120, "解禁令の罠")
         lines.append(f"🪤 **{v['name']}**：発言 {v['count']}回 → 違反 +{add}（現在 {nn}回）＆ 2分間の沈黙")
@@ -1292,7 +1243,6 @@ TABOO_SCENES = {
     "glitch":     (scene_glitch,     "straight", 1, 10),
     "fortune":    (scene_fortune,    "straight", 1, 8),
     "countdown":  (scene_countdown,  "straight", 2, 10),
-    "wanted":     (scene_wanted,     "straight", 2, 12),
     "court":      (scene_court,      "twist",    2, 12),
     "gacha":      (scene_gacha,      "twist",    2, 10),
     "conspiracy": (scene_conspiracy, "twist",    2, 8),
@@ -1308,39 +1258,14 @@ def taboo_pick_scene(tc):
     cands = []
     for name, (_fn, _kind, min_n, w) in TABOO_SCENES.items():
         if tc.n < min_n: continue
-        if name == "amnesty" and (not TABOO_ALLOW_AMNESTY or tc.guild.id in taboo_amnesty): continue
+        if name == "amnesty" and (not TABOO_ALLOW_AMNESTY or tc.guild.id in taboo_amnesty or not taboo_cfg(tc.guild.id, "amnesty")): continue
         cands.append((name, w))
     last = taboo_last_scene.get(tc.guild.id)
     pool = [c for c in cands if c[0] != last] or cands
     return random.choices([c[0] for c in pool], weights=[c[1] for c in pool])[0]
 
 # ---------- 全鯖放送 → シーン → 刑 のフル演出 ----------
-def taboo_announce_embed(tc):
-    title, body = random.choice(TABOO_ANNOUNCE[tc.tier])
-    emb = discord.Embed(title=tc.fmt(title)[:250], description=tc.fmt(body)[:4000], color=TABOO_COLORS[tc.tier])
-    emb.add_field(name="📛 被告", value=tc.name, inline=True)
-    emb.add_field(name="🔢 違反回数", value=f"**{tc.n}** 回", inline=True)
-    emb.add_field(name="🏅 称号", value=tc.title, inline=True)
-    with contextlib.suppress(Exception): emb.set_thumbnail(url=tc.member.display_avatar.url)
-    emb.set_footer(text=f"鯖防衛機構 放送ID #{tc.no:04d} ／ 鯖の累計違反 {taboo_total_ever()}件" + ("　（デモ放送）" if tc.dry else ""))
-    emb.timestamp = datetime.now(timezone.utc)
-    return emb
 
-async def taboo_run_full(tc, forced_scene=None):
-    siren = random.choice(TABOO_SIRENS) + ("\n@everyone" if TABOO_ANNOUNCE_EVERYONE else "")
-    await taboo_broadcast(tc.guild, content=siren, everyone=TABOO_ANNOUNCE_EVERYONE)
-    await asyncio.sleep(1.5)
-    await taboo_broadcast(tc.guild, embed=taboo_announce_embed(tc))
-    if tc.n > 0 and tc.n % 5 == 0:
-        t, b = random.choice(TABOO_MILESTONES)
-        await taboo_send(tc.channel, embed=discord.Embed(title=tc.fmt(t), description=tc.fmt(b), color=0xF1C40F))
-    await taboo_send(tc.channel, content=f"👁️ {tc.member.mention}", mention=tc.member)
-    await asyncio.sleep(1.0)
-    name = forced_scene or taboo_pick_scene(tc)
-    taboo_last_scene[tc.guild.id] = name
-    await TABOO_SCENES[name][0](tc)
-    if not tc.skip_sentence: await taboo_sentence(tc)
-    else: await taboo_send(tc.channel, content=f"📈 現在 **{tc.n}回** ／ 称号 **{tc.title}** ／ 次回違反の刑: **{taboo_next_penalty_text(tc.n)}**")
 
 async def taboo_refresh_presence():
     with contextlib.suppress(Exception):
@@ -1351,44 +1276,8 @@ async def taboo_autosave(guild):
     taboo_misc["last_save"] = time.time()
     with contextlib.suppress(Exception): await save_cloud_backup(guild)
 
-async def taboo_pipeline(message, matched):
-    try:
-        guild, ch, mem = message.guild, message.channel, message.author
-        name = taboo_safe_name(mem)
-        n = taboo_add(guild.id, mem.id, name, 1)
-        tc = TabooCtx(guild, ch, mem, n)
-        await taboo_refresh_presence()
-        now = time.time()
-        if now - taboo_last_heavy.get(guild.id, 0.0) >= TABOO_HEAVY_COOLDOWN:
-            taboo_last_heavy[guild.id] = now
-            await taboo_run_full(tc)
-        else:
-            await taboo_send(ch, content=tc.fmt(random.choice(TABOO_LIGHT_LINES)), mention=mem)
-            await taboo_sentence(tc)
-        await taboo_autosave(guild)
-    except Exception as e:
-        print(f"[TABOO] pipeline error: {e}")
 
 # ---------- ガード（on_message / on_message_edit から呼ぶ） ----------
-async def taboo_guard(message) -> bool:
-    """禁忌語を含むメッセージだけを消す。含まないメッセージには一切触れない。True=処理済み(以降の処理は不要)"""
-    if not taboo_detect(message.content or ""): return False
-    # 解禁令(罠)の最中は消さずに記録だけする
-    if message.guild and not message.author.bot and message.webhook_id is None:
-        st = taboo_amnesty.get(message.guild.id)
-        if st and not st["dry"] and time.time() < st["until"]:
-            v = st["victims"].setdefault(message.author.id, {"name": taboo_safe_name(message.author), "count": 0})
-            v["count"] += 1; st["msgs"].append(message)
-            return True
-    with contextlib.suppress(Exception): await message.delete()
-    me_id = bot.user.id if bot.user else 0
-    if message.author.id == me_id or message.author.bot or message.webhook_id or not message.guild:
-        return True   # bot・Webhook・DMは消すだけ（放送や刑はしない＝無限ループ防止）
-    if message.id in taboo_seen_ids: return True
-    taboo_seen_ids.append(message.id)
-    if len(taboo_seen_ids) > 500: del taboo_seen_ids[:250]
-    asyncio.create_task(taboo_pipeline(message, taboo_detect(message.content or "")))
-    return True
 
 def taboo_confession_hook(message) -> bool:
     if not message.guild: return False
@@ -1400,27 +1289,11 @@ def taboo_confession_hook(message) -> bool:
 @bot.event
 async def on_message_edit(before, after):
     # 送信後に書き換えて回避しようとしても消す
-    await taboo_guard(after)
+    if await taboo_guard(after): return
+    await cv_on_edit(before, after)
 
 # ---------- コマンド ----------
-@bot.command(name="taboo", aliases=["違反", "禁忌"])
-async def taboo_cmd(ctx):
-    if not ctx.guild: return
-    rows = sorted([r for r in taboo_counts.values() if r.get("gid") == ctx.guild.id and r.get("ever", 0) > 0], key=lambda r: (-r["n"], -r["ever"]))[:10]
-    medals = ["🥇", "🥈", "🥉"]
-    lines = []
-    for i, r in enumerate(rows):
-        who = "🤖 ポチ（自首）" if bot.user and r["uid"] == bot.user.id else f"<@{r['uid']}>"
-        lines.append(f"{medals[i] if i < 3 else f'`{i + 1}.`'} {who} — 現在 **{r['n']}回**（累計 {r['ever']}）／ {TABOO_TITLES[taboo_tier(r['n'])]}")
-    emb = discord.Embed(title="🚨 禁忌ランキング（この鯖の罪人たち）", description="\n".join(lines) or "まだ誰も罪を犯していません。……平和ですね。今のところは。", color=discord.Color.dark_red())
-    emb.set_footer(text=f"鯖の累計違反 {sum(r.get('ever', 0) for r in taboo_counts.values() if r.get('gid') == ctx.guild.id)}件")
-    await ctx.send(embed=emb, allowed_mentions=discord.AllowedMentions.none())
 
-@bot.command(name="taboo_me", aliases=["違反数"])
-async def taboo_me_cmd(ctx):
-    if not ctx.guild: return
-    r = taboo_counts.get(_tkey(ctx.guild.id, ctx.author.id), {"n": 0, "ever": 0})
-    await ctx.send(f"📜 **{taboo_safe_name(ctx.author)}** の記録：現在 **{r['n']}回**（累計 {r['ever']}回）／ 称号 **{TABOO_TITLES[taboo_tier(r['n'])]}**\n次回違反の刑: **{taboo_next_penalty_text(r['n'])}**", allowed_mentions=discord.AllowedMentions.none())
 
 @bot.command(name="taboo_reset")
 async def taboo_reset_cmd(ctx, target: str = ""):
@@ -1434,30 +1307,831 @@ async def taboo_reset_cmd(ctx, target: str = ""):
     taboo_rec(ctx.guild.id, t.id, taboo_safe_name(t))["n"] = 0
     await ctx.send(f"🧹 **{taboo_safe_name(t)}** の違反回数をリセットしました。", allowed_mentions=discord.AllowedMentions.none())
 
+
+# =====================================================================
+# --- 9.7.2 禁忌モード 大拡張：鯖の警戒度・罰金/基金/懸賞金・実績・事件簿(逮捕/目撃/かばう)・
+#            ボス討伐・週間ランキング・追加禁句・設定・画像(放送バナー/判決文/ランキング/統計) ---
+# =====================================================================
+taboo_guild = {}          # str(gid) -> 鯖ごとの状態（警戒度・基金・統計・追加禁句・設定）   ※バックアップ対象
+taboo_bosses = {}         # gid -> 進行中のボス（メモリのみ）
+taboo_custom_cache = {}   # gid -> (words, compiled)
+taboo_slow_tasks = {}     # cid -> スローモード復元タスク
+TABOO_CFG_DEFAULT = {"broadcast": True, "fines": True, "heat_slowmode": True, "amnesty": True, "ai_news": True, "images": True, "boss": True, "weekly": True}
+TABOO_CFG_LABELS = {"broadcast": "全チャンネル放送", "fines": "罰金（基金に積み立て）", "heat_slowmode": "厳戒以上でスローモード", "amnesty": "解禁令(罠)イベント", "ai_news": "AI報道（本文をAIが執筆）", "images": "画像カード", "boss": "ボス襲来", "weekly": "週間ランキング発表"}
+HEAT_NAMES = ["平常", "注意", "警戒", "厳戒", "非常事態"]
+
+TABOO_ACH = {
+    "first": ("🔰", "初犯", "初めて禁忌を発した"), "n5": ("🥉", "常連", "通算5回"), "n10": ("🥈", "二桁の男", "通算10回"), "n25": ("🥇", "四半世紀", "通算25回"),
+    "n50": ("💎", "半世紀", "通算50回"), "n100": ("👑", "百戦錬磨", "通算100回"), "night": ("🌙", "深夜の犯行", "午前2〜5時に発した"), "lunch": ("🍙", "昼休みの犯行", "12時台に発した"),
+    "combo2": ("⚡", "連続犯", "10分以内に2回"), "combo5": ("🔥", "暴走", "10分以内に5回"), "day3": ("📅", "1日3回", "同じ日に3回"), "day5": ("📆", "1日5回", "同じ日に5回"),
+    "streak3": ("🗓️", "3日連続", "3日連続で発した"), "streak7": ("🏅", "週間皆勤", "7日連続で発した"), "confess": ("🕯️", "懺悔の人", "懺悔が受理された"),
+    "acquit": ("⚖️", "無罪の男", "裁判で無罪を勝ち取った"), "trapped": ("🪤", "罠にかかる", "解禁令の罠に引っかかった"), "quiz": ("✏️", "更生の第一歩", "更生クイズに正解した"),
+    "bribe": ("💰", "金で解決", "賄賂で減刑を勝ち取った"), "arrest": ("🚔", "名探偵", "他人を現行犯逮捕した"), "arrest5": ("🕵️", "敏腕刑事", "逮捕5回"),
+    "witness10": ("👁️", "目撃者", "目撃10回"), "defend5": ("🙏", "弁護人", "かばう5回"), "slayer": ("🗡️", "討伐者", "禁忌の化身を倒した"), "mvp": ("🏆", "討伐MVP", "討伐戦で最多ダメージ"),
+    "weekly": ("👑", "今週の罪人", "週間ランキング1位"),
+}
+
+def taboo_weekid(now=None):
+    y, w, _ = datetime.fromtimestamp(now or time.time(), JST).isocalendar(); return f"{y}-W{w:02d}"
+
+def taboo_g(gid):
+    g = taboo_guild.setdefault(str(gid), {})
+    for k, v in {"heat": 0.0, "heat_ts": time.time(), "pool": 0, "boss_last": 0.0, "weekid": taboo_weekid(), "days": {}, "hours": [0] * 24, "words": [], "cfg": {}, "cid": 0}.items(): g.setdefault(k, v)
+    return g
+
+def taboo_cfg(gid, key): return taboo_g(gid)["cfg"].get(key, TABOO_CFG_DEFAULT[key])
+
+def taboo_rec(gid, uid, name=""):
+    r = taboo_counts.setdefault(_tkey(gid, uid), {"gid": gid, "uid": uid, "n": 0, "ever": 0, "name": name, "last": ""})
+    for k, v in (("hist", []), ("ach", {}), ("wk", {}), ("streak", 0), ("last_day", ""), ("combo_best", 0), ("fines", 0), ("arrests", 0), ("witness", 0), ("defend", 0), ("first", 0.0)):
+        if k not in r: r[k] = type(v)() if isinstance(v, (list, dict)) else v
+    if name: r["name"] = name
+    return r
+
+# ---------- 追加禁句（鯖ごと）----------
+def taboo_custom_rx(gid):
+    g = taboo_guild.get(str(gid)); words = tuple((g or {}).get("words", []))
+    c = taboo_custom_cache.get(gid)
+    if c and c[0] == words: return c[1]
+    rx = []
+    for w in words:
+        parts = [re.escape(ch) for ch in w if not ch.isspace()]
+        if len(parts) >= 3: rx.append(re.compile(r"[\W_]*".join(parts), re.I))
+    taboo_custom_cache[gid] = (words, rx)
+    return rx
+
+def taboo_detect(text, gid=None):
+    if not text: return None
+    for w, rx in TABOO_REGEXES:
+        if rx.search(text): return w
+    if gid:
+        for rx in taboo_custom_rx(gid):
+            if rx.search(text): return "custom"
+    return None
+
+# ---------- 警戒度・罰金・懸賞金・記録 ----------
+def taboo_heat(g, now=None): return max(0.0, g["heat"] - ((now or time.time()) - g["heat_ts"]) / 60.0)
+def taboo_heat_add(g, amt, now=None):
+    now = now or time.time(); g["heat"] = min(150.0, taboo_heat(g, now) + amt); g["heat_ts"] = now; return g["heat"]
+def taboo_level(h): return 4 if h >= 100 else 3 if h >= 70 else 2 if h >= 40 else 1 if h >= 20 else 0
+def taboo_heat_bar(h): k = int(min(h, 100) / 10); return "🟥" * k + "⬜" * (10 - k)
+def taboo_fine_amount(n): return 30 + 20 * min(n, 10)
+def taboo_bounty(n, combo): return 200 + 100 * min(n, 30) + 50 * max(0, combo - 1)
+
+def taboo_log_violation(rec, g, now=None):
+    now = now or time.time(); dt = datetime.fromtimestamp(now, JST)
+    rec["hist"] = (rec["hist"] + [now])[-60:]; rec["first"] = rec["first"] or now
+    combo = sum(1 for t in rec["hist"] if now - t <= 600); rec["combo_best"] = max(rec["combo_best"], combo)
+    wk = taboo_weekid(now); rec["wk"][wk] = rec["wk"].get(wk, 0) + 1
+    for k in sorted(rec["wk"])[:-8]: rec["wk"].pop(k)
+    day = dt.strftime("%Y-%m-%d")
+    if rec["last_day"] != day:
+        rec["streak"] = rec["streak"] + 1 if rec["last_day"] == (dt - timedelta(days=1)).strftime("%Y-%m-%d") else 1; rec["last_day"] = day
+    day_count = sum(1 for t in rec["hist"] if datetime.fromtimestamp(t, JST).strftime("%Y-%m-%d") == day)
+    g["days"][day] = g["days"].get(day, 0) + 1
+    for old in sorted(g["days"])[:-30]: g["days"].pop(old)
+    g["hours"][dt.hour] += 1
+    return {"combo": combo, "day_count": day_count, "streak": rec["streak"], "hour": dt.hour}
+
+def taboo_ach_after_violation(rec, info):
+    out = []
+    def give(a):
+        if a not in rec["ach"]: rec["ach"][a] = time.time(); out.append(a)
+    give("first")
+    for th, a in ((5, "n5"), (10, "n10"), (25, "n25"), (50, "n50"), (100, "n100")):
+        if rec["ever"] >= th: give(a)
+    if 2 <= info["hour"] < 5: give("night")
+    if info["hour"] == 12: give("lunch")
+    for th, a in ((2, "combo2"), (5, "combo5")):
+        if info["combo"] >= th: give(a)
+    for th, a in ((3, "day3"), (5, "day5")):
+        if info["day_count"] >= th: give(a)
+    for th, a in ((3, "streak3"), (7, "streak7")):
+        if info["streak"] >= th: give(a)
+    return out
+
+def taboo_grant(gid, uid, aid, name=""):
+    """実績を付与（初回のみ・+100コイン）。付与されたら True"""
+    r = taboo_rec(gid, uid, name)
+    if aid in r["ach"]: return False
+    r["ach"][aid] = time.time(); eco_add(gid, uid, 100); return True
+
+def taboo_pay_ach(gid, uid, aids):
+    if aids: eco_add(gid, uid, 100 * len(aids))
+
+async def taboo_announce_ach(channel, name, aids):
+    if not aids: return
+    emb = discord.Embed(title="🏅 実績解除！", color=discord.Color.gold(), description="\n".join(f"{TABOO_ACH[a][0]} **{TABOO_ACH[a][1]}**　{TABOO_ACH[a][2]}　+100コイン" for a in aids if a in TABOO_ACH))
+    emb.set_footer(text=name)
+    await taboo_send(channel, embed=emb)
+
+def taboo_ach_hook(tc, aid):
+    """シーン内の出来事から実績を付ける（デモでは付けない）。通知は放送の最後にまとめて出す"""
+    if tc.dry or taboo_grant(tc.guild.id, tc.member.id, aid, tc.name) is False: return
+    tc.pending_ach.append(aid)
+
+# ---------- 画像 ----------
+def _rgb(c): return ((c >> 16) & 255, (c >> 8) & 255, c & 255)
+
+def _put(d, xy, text, font, fill, anchor="la"):
+    try: d.text(xy, text, font=font, fill=fill, anchor=anchor)
+    except Exception: d.text(xy, text, font=font, fill=fill)
+
+def _circle_avatar(img, avatar, x, y, size, ring):
+    d = ImageDraw.Draw(img); d.ellipse([x - 6, y - 6, x + size + 6, y + size + 6], fill=ring)
+    if avatar:
+        try:
+            av = Image.open(io.BytesIO(avatar)).convert("RGB").resize((size, size)); m = Image.new("L", (size, size), 0); ImageDraw.Draw(m).ellipse([0, 0, size - 1, size - 1], fill=255); img.paste(av, (x, y), m); return
+        except Exception: pass
+    d.ellipse([x, y, x + size, y + size], fill=(40, 40, 50))
+
+def render_taboo_banner(name, n, level, tier, bounty, no, combo, avatar=None):
+    W, H = 1100, 400; col = _rgb(TABOO_COLORS[tier]) if tier != "t8" else (170, 170, 180)
+    img = Image.new("RGB", (W, H), (16, 10, 12)); d = ImageDraw.Draw(img)
+    for y in range(H): d.line([(0, y), (W, y)], fill=(int(16 + col[0] * .30 * y / H), int(10 + col[1] * .22 * y / H), int(12 + col[2] * .22 * y / H)))
+    for k in range(-3, W // 56 + 4):
+        for y0, y1 in ((0, 32), (H - 32, H)):
+            x = k * 56; d.polygon([(x, y1), (x + 28, y1), (x + 28 + (y1 - y0), y0), (x + (y1 - y0), y0)], fill=(245, 200, 30))
+    d.rectangle([0, 32, W, 38], fill=col); d.rectangle([0, H - 38, W, H - 32], fill=col)
+    _circle_avatar(img, avatar, 60, 120, 150, col)
+    _put(d, (250, 60), "【 緊 急 放 送 】", mn_font(40), col)
+    _put(d, (250, 112), name[:12], mn_font(74), (255, 255, 255))
+    _put(d, (250, 210), f"禁忌発動　{TABOO_TITLES[tier]}", mn_font(34), (235, 225, 225))
+    _put(d, (1050, 70), f"{n}", mn_font(190), (255, 255, 255), "ra"); _put(d, (1050, 268), "回目", mn_font(40), col, "ra")
+    chips = [f"警戒レベル {level}【{HEAT_NAMES[level]}】", f"COMBO ×{max(1, combo)}", f"懸賞金 {bounty:,}", f"放送ID #{no:04d}"]
+    x = 250
+    for c in chips:
+        f = mn_font(26); w = int(d.textlength(c, font=f)) + 36
+        d.rounded_rectangle([x, 300, x + w, 346], radius=14, fill=(40, 24, 28), outline=col, width=2); _put(d, (x + 18, 308), c, f, (255, 240, 240)); x += w + 14
+    b = io.BytesIO(); img.save(b, "PNG"); return b.getvalue()
+
+def render_taboo_docs(name, no, n, tier, sentence_lines, date_s):
+    W, H = 900, 1180; img = Image.new("RGB", (W, H), (248, 244, 232)); d = ImageDraw.Draw(img)
+    d.rectangle([24, 24, W - 24, H - 24], outline=(60, 50, 40), width=4); d.rectangle([40, 40, W - 40, H - 40], outline=(60, 50, 40), width=1)
+    _put(d, (W // 2, 120), "判　決　文", mn_font(78), (30, 24, 20), "ma")
+    _put(d, (W // 2, 230), f"事件番号　鯖防衛機構　第{no:04d}号", mn_font(28), (70, 60, 50), "ma")
+    y = 300
+    for lab, val in (("被告人", name[:14]), ("罪　名", f"禁忌語発声罪（累計第{n}条）"), ("称　号", TABOO_TITLES[tier])):
+        _put(d, (90, y), lab, mn_font(32), (100, 40, 30)); _put(d, (260, y), val, mn_font(36), (30, 24, 20)); y += 70
+    d.line([(90, y), (W - 90, y)], fill=(90, 80, 70), width=2); y += 30
+    _put(d, (90, y), "主　文", mn_font(36), (100, 40, 30)); y += 60
+    for ln in sentence_lines: y = mn_text_block(d, (110, y), "・" + ln, mn_font(32), (30, 24, 20), W - 220, 46, 3) + 10
+    y += 20; _put(d, (90, y), "理　由", mn_font(36), (100, 40, 30)); y += 60
+    reasons = {"t1": "被告人は初めて禁忌に触れた。初犯につき、深く反省することを期待する。", "t2": "被告人は前回の警告を受けながら再び禁忌を発した。学習能力に疑問が残る。", "t3": "三度目の発声である。もはや偶然とは認められない。",
+               "t4": "常習性が認められ、鯖の平穏を著しく乱した。", "t5": "被告人の行為は災害級であり、全住民の胃に深刻な負担を与えた。", "t6": "二桁に達する累犯であり、情状酌量の余地は乏しい。",
+               "t7": "もはや伝説の域に達しており、その存在自体が鯖の歴史である。", "t8": "禁忌と一体化している。裁判所としては、ただ静かに見守るほかない。"}
+    y = mn_text_block(d, (110, y), reasons[tier], mn_font(30), (30, 24, 20), W - 220, 44, 5)
+    _put(d, (W - 100, H - 230), date_s, mn_font(28), (70, 60, 50), "ra"); _put(d, (W - 100, H - 170), "鯖防衛機構　裁判官　ポチ", mn_font(34), (30, 24, 20), "ra")
+    d.ellipse([90, H - 260, 250, H - 100], outline=(200, 30, 40), width=6); _put(d, (170, H - 180), "確定", mn_font(52), (200, 30, 40), "mm")
+    b = io.BytesIO(); img.save(b, "PNG"); return b.getvalue()
+
+def render_wanted_jp(name, n, bounty, avatar):
+    W, H = 700, 980; img = Image.new("RGB", (W, H), (226, 205, 160)); d = ImageDraw.Draw(img); brown = (80, 50, 25)
+    d.rectangle([14, 14, W - 14, H - 14], outline=brown, width=8); d.rectangle([32, 32, W - 32, H - 32], outline=brown, width=2)
+    _put(d, (W // 2, 70), "WANTED", mn_font(110), brown, "ma"); _put(d, (W // 2, 200), "指 名 手 配", mn_font(46), (140, 20, 20), "ma")
+    box = (150, 270, 550, 670)
+    if avatar:
+        try:
+            from PIL import ImageOps
+            av = ImageOps.colorize(Image.open(io.BytesIO(avatar)).convert("L").resize((400, 400)), black=(35, 20, 8), white=(236, 216, 172)); img.paste(av, (box[0], box[1]))
+        except Exception: pass
+    d.rectangle(box, outline=brown, width=6)
+    _put(d, (W // 2, 700), name[:12], mn_font(64), (30, 18, 8), "ma"); _put(d, (W // 2, 790), f"罪状　禁忌語の発声 × {n}回", mn_font(34), brown, "ma")
+    _put(d, (W // 2, 850), f"懸賞金　{bounty:,} コイン", mn_font(54), (140, 20, 20), "ma"); _put(d, (W // 2, 925), "DEAD OR ALIVE（生死問わず・要・ツッコミ）", mn_font(24), brown, "ma")
+    b = io.BytesIO(); img.save(b, "PNG"); return b.getvalue()
+
+def render_taboo_board(rows, title, sub=""):
+    """rows: [(name, 現在n, 累計, 称号)] 上位10人のランキング画像"""
+    W, H = 1000, 140 + 70 * max(1, len(rows)) + 30; img = Image.new("RGB", (W, H), (20, 12, 16)); d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, W, 110], fill=(120, 14, 28)); _put(d, (40, 18), title, mn_font(52), (255, 255, 255)); _put(d, (40, 78), sub, mn_font(22), (255, 220, 220))
+    top = max([r[1] for r in rows] + [1]); medal = [(255, 205, 60), (200, 205, 215), (205, 130, 70)]
+    for k, (name, n, ever, ttl) in enumerate(rows):
+        y = 130 + k * 70; col = medal[k] if k < 3 else (110, 110, 130)
+        d.rounded_rectangle([30, y, W - 30, y + 58], radius=14, fill=(34, 22, 28)); d.ellipse([42, y + 8, 84, y + 50], fill=col); _put(d, (63, y + 29), str(k + 1), mn_font(26), (20, 12, 16), "mm")
+        _put(d, (100, y + 10), name[:12], mn_font(30), (255, 255, 255)); _put(d, (100, y + 40), ttl, mn_font(14), (200, 190, 200))
+        bw = int(430 * n / top); d.rounded_rectangle([420, y + 16, 420 + max(8, bw), y + 42], radius=8, fill=col)
+        _put(d, (W - 50, y + 12), f"{n}回", mn_font(32), (255, 255, 255), "ra"); _put(d, (W - 170, y + 20), f"累計{ever}", mn_font(18), (190, 180, 190), "ra")
+    b = io.BytesIO(); img.save(b, "PNG"); return b.getvalue()
+
+def render_taboo_stats(g):
+    W, H = 1100, 640; img = Image.new("RGB", (W, H), (18, 14, 22)); d = ImageDraw.Draw(img)
+    _put(d, (40, 24), "禁忌 統計", mn_font(48), (255, 255, 255)); _put(d, (40, 84), f"累計 {sum(g['hours'])}件 ／ 基金 {g['pool']:,}コイン", mn_font(22), (200, 190, 210))
+    _put(d, (40, 130), "時間帯別（JST）", mn_font(26), (255, 210, 120))
+    mx = max(g["hours"] + [1])
+    for h in range(24):
+        x = 50 + h * 42; bh = int(130 * g["hours"][h] / mx); d.rectangle([x, 300 - bh, x + 30, 300], fill=(230, 80, 80) if 0 <= h < 5 else (240, 160, 70)); _put(d, (x + 15, 308), str(h), mn_font(16), (200, 200, 210), "ma")
+        if g["hours"][h]: _put(d, (x + 15, 296 - bh), str(g["hours"][h]), mn_font(14), (255, 255, 255), "ms")
+    _put(d, (40, 350), "直近14日", mn_font(26), (255, 210, 120))
+    days = [(datetime.now(JST) - timedelta(days=13 - i)) for i in range(14)]; vals = [g["days"].get(x.strftime("%Y-%m-%d"), 0) for x in days]; mx2 = max(vals + [1])
+    for i, (x_, v) in enumerate(zip(days, vals)):
+        x = 50 + i * 74; bh = int(150 * v / mx2); d.rectangle([x, 560 - bh, x + 54, 560], fill=(120, 170, 240)); _put(d, (x + 27, 570), f"{x_.month}/{x_.day}", mn_font(16), (200, 200, 210), "ma")
+        if v: _put(d, (x + 27, 556 - bh), str(v), mn_font(16), (255, 255, 255), "ms")
+    b = io.BytesIO(); img.save(b, "PNG"); return b.getvalue()
+
+# ---------- AI報道（事実は与えたものだけ・失敗時はテンプレートに戻る）----------
+async def taboo_ai_news(tc):
+    if not taboo_cfg(tc.guild.id, "ai_news") or not API_KEYS: return None
+    gid = tc.guild.id
+    log = [e for e in cv_log.get(tc.channel.id, []) if not e["me"] and not taboo_detect(e["c"], gid)][-8:]
+    lines = "\n".join(f"{e['a']}: {e['c']}" for e in log) or "（直前の会話は取得できず）"
+    hist = tc.rec["hist"] if tc.rec else []; gap = ""
+    if len(hist) >= 2: gap = f"前回の違反は{cv_rel(hist[-1] - hist[-2]).replace('前', '')}前"
+    prompt = (f"禁忌語事件の報道原稿を書け。事実は次のものだけ。\n被告: {tc.name} ／ 通算{tc.n}回目（称号『{tc.title}』）／ コンボ{tc.combo} ／ 警戒レベル{tc.level}（{HEAT_NAMES[tc.level]}）／ 懸賞金{tc.bounty}コイン ／ 時刻{datetime.now(JST).strftime('%H:%M')} ／ 場所#{getattr(tc.channel, 'name', '?')} ／ {gap}\n"
+              f"【直前の会話ログ】\n{lines}\n"
+              '出力JSON: {"headline": "見出し（30字）", "lede": "リード文（80字）", "body": "本文（120字）", "expert": {"name": "架空の識者名", "comment": "識者コメント（60字）"}, "citizen": "街の声（50字）", "ticker": "ニューステロップ（40字）"}\n'
+              "報道番組風にユーモラスに。禁忌語そのものは絶対に書かない。第三者を傷つける表現・性的表現・差別・個人情報は禁止。笑える範囲の誇張のみ。")
+    d = mn_json(await mn_tool_llm("あなたは報道番組の脚本家です。JSONだけを出力します。", prompt, 0.95, True))
+    if not isinstance(d, dict): return None
+    def clean(x, n):
+        x = str(x or "").strip()[:n]; return "" if (not x or taboo_detect(x, gid)) else x
+    ex = d.get("expert") if isinstance(d.get("expert"), dict) else {}
+    out = {"headline": clean(d.get("headline"), 60), "lede": clean(d.get("lede"), 160), "body": clean(d.get("body"), 260), "expert_name": clean(ex.get("name"), 30), "expert": clean(ex.get("comment"), 130), "citizen": clean(d.get("citizen"), 110), "ticker": clean(d.get("ticker"), 80)}
+    return out if out["headline"] and (out["lede"] or out["body"]) else None
+
+# ---------- 事件簿（逮捕・目撃・かばう）----------
+class TabooCaseView(discord.ui.View):
+    def __init__(self, gid, uid, name, bounty, fine, dry=False):
+        super().__init__(timeout=120)
+        self.c = {"gid": gid, "uid": uid, "name": name, "bounty": bounty, "fine": fine, "dry": dry, "arrested": None, "witness": set(), "defend": set(), "refunded": False}; self.message = None
+    async def _deny(self, i, t): await i.response.send_message(t, ephemeral=True)
+    def _ach_text(self, got): return "\n🏅 実績解除: " + "、".join(f"{TABOO_ACH[a][0]}{TABOO_ACH[a][1]}" for a in got) if got else ""
+    @discord.ui.button(label="逮捕", emoji="🚔", style=discord.ButtonStyle.danger)
+    async def arrest(self, i, b):
+        c = self.c
+        if i.user.id == c["uid"]: return await self._deny(i, "🚔 自分自身は逮捕できません。")
+        if c["arrested"]: return await self._deny(i, f"すでに **{c['arrested']}** が逮捕しました。")
+        c["arrested"] = i.user.display_name; reward, got = 0, []
+        if not c["dry"]:
+            g = taboo_g(c["gid"]); reward = max(100, min(g["pool"], c["bounty"])); g["pool"] = max(0, g["pool"] - reward); eco_add(c["gid"], i.user.id, reward)
+            r = taboo_rec(c["gid"], i.user.id, i.user.display_name); r["arrests"] += 1
+            got = [a for a, cond in (("arrest", True), ("arrest5", r["arrests"] >= 5)) if cond and taboo_grant(c["gid"], i.user.id, a, i.user.display_name)]
+        await i.response.send_message(f"🚔 **{i.user.display_name}** が **{c['name']}** を現行犯逮捕！　懸賞金 **{reward}コイン** 獲得！" + ("（デモ）" if c["dry"] else "") + self._ach_text(got))
+    @discord.ui.button(label="目撃", emoji="👁️", style=discord.ButtonStyle.secondary)
+    async def witness(self, i, b):
+        c = self.c
+        if i.user.id == c["uid"] or i.user.id in c["witness"]: return await self._deny(i, "👁️ 目撃の登録はひとり1回です（本人は不可）。")
+        c["witness"].add(i.user.id); got = []
+        if not c["dry"]:
+            g = taboo_g(c["gid"]); pay = 10 if g["pool"] >= 10 else 5; g["pool"] = max(0, g["pool"] - pay); eco_add(c["gid"], i.user.id, pay)
+            r = taboo_rec(c["gid"], i.user.id, i.user.display_name); r["witness"] += 1
+            if r["witness"] >= 10 and taboo_grant(c["gid"], i.user.id, "witness10", i.user.display_name): got = ["witness10"]
+        await i.response.send_message(f"👁️ **{i.user.display_name}** が目撃者として証言を登録（計{len(c['witness'])}人）。" + self._ach_text(got))
+    @discord.ui.button(label="かばう", emoji="🙏", style=discord.ButtonStyle.success)
+    async def defend(self, i, b):
+        c = self.c
+        if i.user.id == c["uid"] or i.user.id in c["defend"]: return await self._deny(i, "🙏 かばうのはひとり1回です（本人は不可）。")
+        c["defend"].add(i.user.id); got = []
+        if not c["dry"]:
+            r = taboo_rec(c["gid"], i.user.id, i.user.display_name); r["defend"] += 1
+            if r["defend"] >= 5 and taboo_grant(c["gid"], i.user.id, "defend5", i.user.display_name): got = ["defend5"]
+        msg = f"🙏 **{i.user.display_name}** が **{c['name']}** をかばった！（計{len(c['defend'])}人）"
+        if len(c["defend"]) >= 2 and not c["refunded"]:
+            c["refunded"] = True; back = c["fine"] // 2
+            if not c["dry"] and back: g = taboo_g(c["gid"]); g["pool"] = max(0, g["pool"] - back); eco_add(c["gid"], c["uid"], back)
+            msg += f"\n⚖️ **情状酌量！** 罰金の半額 **{back}コイン** が返還されます。"
+        await i.response.send_message(msg + self._ach_text(got))
+    async def on_timeout(self):
+        for ch in self.children: ch.disabled = True
+        c = self.c
+        txt = f"📁 **事件簿 締め切り** ｜ 逮捕: {c['arrested'] or 'なし（逃亡成功）'} ／ 目撃 {len(c['witness'])}人 ／ かばう {len(c['defend'])}人"
+        with contextlib.suppress(Exception): await self.message.edit(content=txt, view=self)
+
+# ---------- ボス討伐（禁忌の化身）----------
+BOSS_NAMES = ["禁忌の化身ヴォイド", "沈黙を喰らう者", "削除されし言霊", "ログの亡霊", "既読無視の魔王", "深夜テンションの巨人"]
+BOSS_PHASES = {75: "🌀 化身が低く唸った……（HP75%）", 50: "💢 化身の目が赤く光る！（HP50%）", 25: "🔥 化身が暴走し始めた！！ 今がチャンス！（HP25%）"}
+
+def taboo_boss_hp(channel_id):
+    now = time.time(); humans = {e["uid"] for e in cv_log.get(channel_id, []) if not e["bot"] and now - e["t"] < 3600}
+    return 500 + 100 * min(6, len(humans))
+
+def taboo_boss_embed(b, final=None):
+    k = int(10 * max(0, b["hp"]) / b["max"]); top = sorted(b["dmg"].items(), key=lambda x: -x[1])[:5]
+    left = max(0, int(b["ends"] - time.time()))
+    emb = discord.Embed(title=f"🐉 {b['name']}　出現！" if not final else f"🐉 {b['name']}", color=discord.Color.dark_red() if not final else discord.Color.gold())
+    emb.description = f"**HP** `{'█' * k}{'░' * (10 - k)}` {max(0, b['hp'])}/{b['max']}\n" + (f"⏳ 残り {left // 60}分{left % 60:02d}秒" if not final else final)
+    emb.add_field(name="ダメージランキング", value="\n".join(f"`{n + 1}.` {b['names'].get(u, u)}　**{d}**" for n, (u, d) in enumerate(top)) or "まだ誰も攻撃していません", inline=False)
+    emb.set_footer(text="⚔️攻撃 8秒ごと ／ 💥必殺 30コイン・30秒ごと（60〜120ダメージ、2割は外れる）" + ("　※デモ" if b["dry"] else ""))
+    return emb
+
+async def taboo_boss_refresh(b, force=False):
+    now = time.time()
+    if not b["msg"] or (not force and now - b["last_edit"] < 2.0): return
+    b["last_edit"] = now
+    with contextlib.suppress(Exception): await b["msg"].edit(embed=taboo_boss_embed(b))
+
+class TabooBossView(discord.ui.View):
+    def __init__(self, gid, b): super().__init__(timeout=None); self.gid, self.b = gid, b
+    async def _hit(self, i, kind):
+        b = self.b; uid, now = i.user.id, time.time()
+        if b["done"]: return await i.response.send_message("⚔️ もう終わっています。", ephemeral=True)
+        cd = 8 if kind == "atk" else 30; wait = cd - (now - b["cool"].get((uid, kind), 0))
+        if wait > 0: return await i.response.send_message(f"⏳ あと {int(wait) + 1}秒 待ってください。", ephemeral=True)
+        if kind == "ult" and not b["dry"]:
+            if eco_rec(self.gid, uid)["coins"] < 30: return await i.response.send_message("💥 必殺には30コインが必要です。", ephemeral=True)
+            eco_add(self.gid, uid, -30)
+        b["cool"][(uid, kind)] = now
+        if kind == "atk": dmg = random.randint(20, 40) * (2 if random.random() < .1 else 1)
+        else: dmg = 0 if random.random() < .2 else random.randint(60, 120)
+        before = 100 * b["hp"] / b["max"]; b["hp"] -= dmg; b["dmg"][uid] = b["dmg"].get(uid, 0) + dmg; b["names"][uid] = i.user.display_name
+        await i.response.send_message(("💥 **会心！** " if dmg >= 70 else "⚔️ ") + (f"**{dmg}** ダメージ！" if dmg else "💨 必殺は外れた…"), ephemeral=True)
+        after = 100 * max(0, b["hp"]) / b["max"]
+        for th, line in BOSS_PHASES.items():
+            if before > th >= after > 0: await taboo_send(i.channel, content=line)
+        if b["hp"] <= 0: await taboo_boss_end(self.gid, b, True)
+        else: await taboo_boss_refresh(b)
+    @discord.ui.button(label="攻撃", emoji="⚔️", style=discord.ButtonStyle.danger)
+    async def atk(self, i, b): await self._hit(i, "atk")
+    @discord.ui.button(label="必殺（30コイン）", emoji="💥", style=discord.ButtonStyle.primary)
+    async def ult(self, i, b): await self._hit(i, "ult")
+
+async def taboo_boss_end(gid, b, victory):
+    if b["done"]: return
+    b["done"] = True; taboo_bosses.pop(gid, None); g = taboo_g(gid)
+    top = sorted(b["dmg"].items(), key=lambda x: -x[1]); total = sum(d for _, d in top)
+    prize = 0
+    if victory and top and not b["dry"]:
+        prize = 300 + g["pool"]; g["pool"] = 0
+        for n, (uid, dmg) in enumerate(top):
+            eco_add(gid, uid, int(prize * dmg / max(1, total)) + (200 if n == 0 else 0))
+            taboo_grant(gid, uid, "slayer", b["names"].get(uid, ""))
+            if n == 0: taboo_grant(gid, uid, "mvp", b["names"].get(uid, ""))
+        g["heat"], g["heat_ts"] = 0.0, time.time()
+    elif not victory: g["boss_last"] = time.time()
+    final = ("🏆 **討伐成功！** 禁忌の化身は消滅した。警戒度は平常に戻った。" + ("" if b["dry"] else f"\n賞金 **{prize:,}コイン**（基金＋300）を与ダメ比で分配。MVPは+200！")) if victory else "💨 **化身は逃げ去った……** 次はもっと早く集まろう。"
+    emb = taboo_boss_embed(b, final)
+    if b["msg"]:
+        with contextlib.suppress(Exception): await b["msg"].edit(embed=emb, view=None)
+    return emb
+
+async def taboo_boss_timer(gid, b, secs):
+    await asyncio.sleep(secs)
+    if not b["done"]: await taboo_boss_end(gid, b, False)
+
+async def taboo_boss_spawn(guild, channel, dry=False, hp=None, secs=600):
+    if guild.id in taboo_bosses: return None
+    hp = hp or taboo_boss_hp(channel.id)
+    b = {"name": random.choice(BOSS_NAMES), "max": hp, "hp": hp, "dmg": {}, "names": {}, "cool": {}, "cid": channel.id, "ends": time.time() + secs, "last_edit": 0.0, "msg": None, "dry": dry, "done": False}
+    taboo_bosses[guild.id] = b
+    b["msg"] = await taboo_send(channel, content="# 🐉 禁忌の化身が現れた！！\n**みんなで力を合わせて倒せ！** 倒せば基金が山分けだ。", embed=taboo_boss_embed(b), view=TabooBossView(guild.id, b))
+    b["task"] = asyncio.create_task(taboo_boss_timer(guild.id, b, secs))
+    return b
+
+# ---------- 週間ランキング ----------
+def taboo_week_rows(gid, weekid):
+    rows = [(r.get("name") or str(r["uid"]), r["wk"].get(weekid, 0), r["ever"], TABOO_TITLES[taboo_tier(r["n"])], r["uid"]) for r in taboo_counts.values() if r.get("gid") == gid and r.get("wk", {}).get(weekid, 0) > 0]
+    return sorted(rows, key=lambda x: -x[1])[:10]
+
+async def taboo_post_board(channel, rows, title, sub):
+    emb = discord.Embed(title=title, description=sub, color=discord.Color.dark_red())
+    if await mn_ensure_font() and rows:
+        png = await asyncio.to_thread(render_taboo_board, [r[:4] for r in rows], title, sub); emb.set_image(url="attachment://board.png")
+        return await taboo_send(channel, embed=emb, file=discord.File(io.BytesIO(png), "board.png"))
+    emb.description = (sub + "\n\n" if sub else "") + "\n".join(f"`{n + 1}.` {r[0]}　**{r[1]}回**" for n, r in enumerate(rows)) or "該当なし"
+    return await taboo_send(channel, embed=emb)
+
+async def taboo_weekly_tick(now=None, force_gid=None):
+    """週が替わった鯖に、先週の「今週の罪人」ランキングを発表（1位に実績＋200コイン）"""
+    cur = taboo_weekid(now); done = 0
+    for gid_s, g in list(taboo_guild.items()):
+        gid = int(gid_s)
+        if force_gid is not None and gid != force_gid: continue
+        if force_gid is None and (g.get("weekid") == cur or not taboo_cfg(gid, "weekly")): continue
+        prev = g.get("weekid") if force_gid is None else taboo_weekid((now or time.time()) - 7 * 86400); g["weekid"] = cur
+        rows = taboo_week_rows(gid, prev)
+        ch = bot.get_channel(g.get("cid") or 0)
+        if not rows or ch is None: continue
+        if force_gid is None:
+            taboo_grant(gid, rows[0][4], "weekly", rows[0][0]); eco_add(gid, rows[0][4], 200)
+        await taboo_post_board(ch, rows, "🚨 今週の罪人ランキング", f"{prev} の集計 ／ 1位は称号「今週の罪人」＋200コイン")
+        done += 1
+    return done
+
+@tasks.loop(minutes=15.0)
+async def taboo_weekly_loop():
+    with contextlib.suppress(Exception): await taboo_weekly_tick()
+
+# ---------- スローモード（厳戒以上）----------
+async def taboo_heat_slowmode(tc):
+    ch = tc.channel
+    if tc.dry or tc.level < 3 or not taboo_cfg(tc.guild.id, "heat_slowmode") or not hasattr(ch, "edit"): return False
+    try:
+        if not ch.permissions_for(tc.guild.me).manage_channels: return False
+        orig = getattr(ch, "slowmode_delay", 0) or 0
+        if orig >= 10: return False
+        await ch.edit(slowmode_delay=10, reason="禁忌 厳戒モード")
+    except Exception: return False
+    old = taboo_slow_tasks.pop(ch.id, None)
+    if old: old.cancel()
+    async def _restore():
+        try:
+            await asyncio.sleep(180)
+            with contextlib.suppress(Exception): await ch.edit(slowmode_delay=orig, reason="禁忌 厳戒モード解除")
+        except asyncio.CancelledError: pass
+    taboo_slow_tasks[ch.id] = asyncio.create_task(_restore()); return True
+
+# ---------- ステータス表示 ----------
+def taboo_status_embed(gid):
+    g = taboo_g(gid); h = taboo_heat(g); lv = taboo_level(h); b = taboo_bosses.get(gid)
+    emb = discord.Embed(title=f"🌡️ 禁忌ステータス　警戒レベル {lv}【{HEAT_NAMES[lv]}】", color=[0x2ECC71, 0xF1C40F, 0xE67E22, 0xE74C3C, 0x7B0000][lv])
+    emb.description = f"{taboo_heat_bar(h)} **{int(h)}/100**（1分で1ずつ下がります。100でボス襲来）"
+    emb.add_field(name="💰 禁忌基金", value=f"{g['pool']:,} コイン\n（罰金の積立。逮捕・ボス討伐で配られる）", inline=True)
+    emb.add_field(name="📅 今週", value=f"{sum(r['wk'].get(taboo_weekid(), 0) for r in taboo_counts.values() if r.get('gid') == gid)}件", inline=True)
+    emb.add_field(name="🐉 ボス", value=(f"**{b['name']}** 交戦中（HP {max(0, b['hp'])}/{b['max']}）" if b else "不在"), inline=False)
+    return emb
+
+# ---------- 実行コンテキスト（拡張版）----------
+class TabooCtx:
+    def __init__(self, guild, channel, member, n, dry=False):
+        self.guild, self.channel, self.member, self.dry = guild, channel, member, dry
+        self.name = taboo_safe_name(member)
+        self.skip_sentence = False
+        self.no = taboo_total_ever() + (1 if dry else 0)
+        self.n = n
+        self.pending_ach, self.rec, self.gst = [], None, None
+        self.combo, self.fine, self.level, self.heat = 1, 0, 0, 0.0
+        self.bounty = taboo_bounty(n, 1)
+        self._retier()
+    def _retier(self):
+        self.tier = taboo_tier(self.n)
+        self.title = TABOO_TITLES[self.tier]
+    def set_n(self, value, ever_add=0):
+        if self.dry: self.n = max(0, value)
+        else:
+            r = taboo_rec(self.guild.id, self.member.id, self.name)
+            r["n"] = max(0, value); r["ever"] += ever_add
+            self.n = r["n"]
+        self._retier()
+    def adjust(self, delta):
+        if delta: self.set_n(self.n + delta, delta if delta > 0 else 0)
+    def fmt(self, text):
+        return (text.replace("{name}", self.name).replace("{n}", str(self.n)).replace("{title}", self.title)
+                    .replace("{time}", datetime.now(JST).strftime("%H:%M:%S"))
+                    .replace("{channel}", str(getattr(self.channel, "name", "DM")))
+                    .replace("{no}", f"{self.no:04d}"))
+
+async def taboo_broadcast(guild, content=None, embed=None, everyone=False, png=None, only=None):
+    """全テキストチャンネル(または only だけ)へ同時放送。png があれば画像を添付"""
+    targets, sem = ([only] if only is not None else taboo_broadcast_targets(guild)), asyncio.Semaphore(4)
+    async def one(c):
+        async with sem:
+            await taboo_send(c, content=content, embed=embed, file=(discord.File(io.BytesIO(png), "banner.png") if png else None), everyone=everyone)
+    await asyncio.gather(*(one(c) for c in targets))
+    return len(targets)
+
+# ---------- 新シーン ----------
+async def scene_wanted(tc):
+    avatar = None
+    with contextlib.suppress(Exception): avatar = await tc.member.display_avatar.replace(size=256).read()
+    bounty = tc.bounty
+    if await mn_ensure_font(): png = await asyncio.to_thread(render_wanted_jp, tc.name, tc.n, bounty, avatar)
+    else: png = await asyncio.to_thread(render_wanted_poster_bytes, tc.n, bounty, avatar)
+    await taboo_send(tc.channel, content=tc.fmt("📜 **【指名手配】{name}**（{title}）\n懸賞金 **") + f"{bounty:,}" + "** コイン ／ 事件簿の🚔ボタンで現行犯逮捕できます。", file=discord.File(io.BytesIO(png), "wanted.png"))
+
+async def scene_testimony(tc):
+    ents = [e for e in cv_log.get(tc.channel.id, []) if not e["me"] and not e["bot"] and not taboo_detect(e["c"], tc.guild.id)][-10:]
+    mine = [e for e in ents if e["uid"] == tc.member.id][-1:]; others = [e for e in ents if e["uid"] != tc.member.id][-3:]
+    lines = []
+    if mine: lines.append(f"**事件直前の被告の発言**\n> {mine[0]['c'][:80]}")
+    for k, e in enumerate(others): lines.append(f"**証言{k + 1}**　{e['a']}さん\n> 「{e['c'][:80]}」……と話していたところ、事件は起きた。")
+    if not lines: lines = ["**目撃者**　「気づいたら、画面に赤い文字が出ていて……」"]
+    emb = discord.Embed(title="🧾 目撃者の証言", description="\n\n".join(lines)[:3800], color=discord.Color.dark_gold())
+    emb.set_footer(text="※ 発言は実際のログから引用しています")
+    await taboo_send(tc.channel, embed=emb)
+
+async def scene_timeline(tc):
+    now = time.time(); hist = list(tc.rec["hist"]) if tc.rec else [now - 86400 * k for k in (9, 5, 2)] + [now]
+    if len(hist) < 2: return await taboo_send(tc.channel, content=tc.fmt("📜 **前科調書**　{name}　……前科なし。今回が初めてです。"))
+    gaps = [b - a for a, b in zip(hist, hist[1:])]
+    rows = [f"`{datetime.fromtimestamp(t, JST).strftime('%m/%d %H:%M')}`（{WEEKDAY_JP[datetime.fromtimestamp(t, JST).weekday()]}）" + (f"　前回から {cv_rel(g).replace('前', '')}" if g is not None else "") for t, g in zip(hist[-8:], ([None] + gaps)[-8:])]
+    emb = discord.Embed(title=tc.fmt("📜 前科調書　{name}"), description="\n".join(rows), color=discord.Color.dark_grey())
+    emb.add_field(name="統計", value=f"記録 {len(hist)}件 ／ 平均間隔 {cv_rel(sum(gaps) / len(gaps)).replace('前', '')} ／ 最短 {cv_rel(min(gaps)).replace('前', '')} ／ 最長の更生期間 {cv_rel(max(gaps)).replace('前', '')}", inline=False)
+    await taboo_send(tc.channel, embed=emb)
+
+def taboo_make_quiz(tier_idx, rng=random):
+    if tier_idx <= 2: a, b = rng.randint(12, 49), rng.randint(12, 49); return f"{a} + {b} = ?", a + b
+    if tier_idx <= 4: a, b, c = rng.randint(3, 12), rng.randint(3, 12), rng.randint(5, 40); return f"{a} × {b} + {c} = ?", a * b + c
+    a, b, c, d = rng.randint(3, 15), rng.randint(3, 15), rng.randint(2, 9), rng.randint(5, 50); return f"({a} + {b}) × {c} − {d} = ?", (a + b) * c - d
+
+class TabooQuizModal(discord.ui.Modal, title="✏️ 更生クイズ"):
+    ans = discord.ui.TextInput(label="答え（数字だけ）", max_length=12)
+    def __init__(self, view): super().__init__(); self.v = view
+    async def on_submit(self, i):
+        ok = self.ans.value.strip().replace(",", "").replace("，", "") == str(self.v.answer); self.v.result = ok
+        await i.response.send_message("⭕ 正解！" if ok else "❌ 不正解…"); self.v.stop()
+
+class TabooQuizView(discord.ui.View):
+    def __init__(self, uid, answer, timeout=45): super().__init__(timeout=timeout); self.uid, self.answer, self.result = uid, answer, None
+    @discord.ui.button(label="回答する", emoji="✏️", style=discord.ButtonStyle.primary)
+    async def go(self, i, b):
+        if i.user.id != self.uid: return await i.response.send_message("⚠️ 解けるのは本人だけです。", ephemeral=True)
+        await i.response.send_modal(TabooQuizModal(self))
+
+async def scene_quiz(tc):
+    q, ans = taboo_make_quiz(int(tc.tier[1:])); view = TabooQuizView(tc.member.id, ans, 15 if tc.dry else 45)
+    await taboo_send(tc.channel, content=tc.fmt("✏️ **更生クイズ**　{name}、解ければ罪が1つ軽くなる（制限時間 " + ("15" if tc.dry else "45") + "秒）\n```\n" + q + "\n```"), view=view, mention=tc.member)
+    await view.wait()
+    if view.result:
+        tc.adjust(-1); tc.skip_sentence = True; taboo_ach_hook(tc, "quiz")
+        if not tc.dry: eco_add(tc.guild.id, tc.member.id, 50)
+        await taboo_send(tc.channel, content=tc.fmt("✏️ 更生が認められた。違反 -1、+50コイン。（現在 {n}回）"))
+    else: await taboo_send(tc.channel, content="✏️ 不正解、または時間切れ。罰は据え置き。")
+
+class TabooBribeView(discord.ui.View):
+    ODDS = {100: .25, 500: .60, 1000: .85}
+    def __init__(self, tc, timeout=40):
+        super().__init__(timeout=timeout); self.tc, self.result = tc, None
+        coins = 10 ** 9 if tc.dry else eco_rec(tc.guild.id, tc.member.id)["coins"]
+        for cost, odds in self.ODDS.items():
+            b = discord.ui.Button(label=f"{cost}コイン（成功率{int(odds * 100)}%）", style=discord.ButtonStyle.danger, emoji="💰", disabled=coins < cost); b.callback = self._mk(cost, odds); self.add_item(b)
+    def _mk(self, cost, odds):
+        async def cb(i):
+            tc = self.tc
+            if i.user.id != tc.member.id: return await i.response.send_message("⚠️ 渡せるのは本人だけです。", ephemeral=True)
+            if not tc.dry:
+                if eco_rec(tc.guild.id, tc.member.id)["coins"] < cost: return await i.response.send_message("⚠️ コインが足りません。", ephemeral=True)
+                eco_add(tc.guild.id, tc.member.id, -cost)
+            roll = random.random()
+            self.result = ("win" if roll < odds else "exposed" if roll < odds + .08 else "fail", cost)
+            await i.response.send_message("💰 ……受け取りました。"); self.stop()
+        return cb
+
+async def scene_bribe(tc):
+    view = TabooBribeView(tc, 12 if tc.dry else 40)
+    await taboo_send(tc.channel, content=tc.fmt("💰 **裁判官は賄賂を受け付けている。**　{name}、いくら渡す？（失敗すると没収、8%の確率で贈収賄が発覚する）"), view=view, mention=tc.member)
+    await view.wait()
+    if not view.result: return await taboo_send(tc.channel, content="💰 賄賂は渡されなかった。裁判は粛々と進む。")
+    kind, cost = view.result
+    if kind == "win":
+        tc.adjust(-1); tc.skip_sentence = True; taboo_ach_hook(tc, "bribe"); await taboo_send(tc.channel, content=tc.fmt("🤝 **……手続きは滞りなく進んだ。** 違反 -1。（現在 {n}回）"))
+    elif kind == "exposed":
+        tc.adjust(1); await taboo_send(tc.channel, content=tc.fmt("🚨 **贈収賄が発覚！！** 違反 +1。（現在 {n}回）"))
+    else:
+        if not tc.dry: taboo_g(tc.guild.id)["pool"] += cost
+        await taboo_send(tc.channel, content=f"🗑️ 賄賂 {cost}コインは没収され、禁忌基金に入った。減刑はされなかった。")
+
+async def scene_docs(tc):
+    secs = taboo_timeout_seconds(tc.n); lines = [f"被告人を「{tc.title}」と認定する。", (f"タイムアウト {secs // 60}分に処する。" if secs else "今回は注意にとどめ、刑の執行は行わない。")]
+    if tc.n >= 4: lines.append("晒し名札（5分間）を付与する。")
+    lines.append(f"罰金 {tc.fine}コインを禁忌基金に納めること。" if tc.fine else "罰金はなし。")
+    if taboo_cfg(tc.guild.id, "images") and await mn_ensure_font():
+        png = await asyncio.to_thread(render_taboo_docs, tc.name, tc.no, tc.n, tc.tier, lines, datetime.now(JST).strftime("%Y年%m月%d日"))
+        return await taboo_send(tc.channel, content="📄 **判決文が交付されました。**", file=discord.File(io.BytesIO(png), "verdict.png"))
+    await taboo_send(tc.channel, embed=discord.Embed(title="📄 判決文", description="\n".join("・" + x for x in lines), color=discord.Color.dark_grey()))
+
+TABOO_SCENES.update({
+    "testimony": (scene_testimony, "straight", 2, 10), "timeline": (scene_timeline, "straight", 2, 9), "quiz": (scene_quiz, "twist", 2, 10),
+    "bribe": (scene_bribe, "twist", 3, 8), "docs": (scene_docs, "straight", 2, 10), "wanted": (scene_wanted, "straight", 2, 12),
+})
+
+# ---------- 放送・パイプライン（拡張版）----------
+def taboo_announce_embed(tc, news=None, banner=False):
+    title, body = random.choice(TABOO_ANNOUNCE[tc.tier])
+    if news: title, body = news["headline"], "\n\n".join(x for x in (news["lede"], news["body"]) if x)
+    else: title, body = tc.fmt(title), tc.fmt(body)
+    emb = discord.Embed(title=title[:250], description=body[:3800], color=TABOO_COLORS[tc.tier])
+    emb.add_field(name="📛 被告", value=tc.name, inline=True); emb.add_field(name="🔢 違反回数", value=f"**{tc.n}** 回", inline=True); emb.add_field(name="🏅 称号", value=tc.title, inline=True)
+    emb.add_field(name="🌡️ 警戒", value=f"{taboo_heat_bar(tc.heat)} Lv{tc.level}【{HEAT_NAMES[tc.level]}】", inline=False)
+    emb.add_field(name="💰 罰金／懸賞金", value=f"{tc.fine}コイン ／ **{tc.bounty:,}**コイン（COMBO ×{max(1, tc.combo)}）", inline=False)
+    if news and news.get("expert"): emb.add_field(name=f"🎙️ 識者（{news.get('expert_name') or '匿名'}）", value=news["expert"], inline=False)
+    if news and news.get("citizen"): emb.add_field(name="🗣️ 街の声", value=news["citizen"], inline=False)
+    if banner: emb.set_image(url="attachment://banner.png")
+    else:
+        with contextlib.suppress(Exception): emb.set_thumbnail(url=tc.member.display_avatar.url)
+    emb.set_footer(text=f"鯖防衛機構 放送ID #{tc.no:04d} ／ 累計違反 {taboo_total_ever()}件" + (f" ／ {news['ticker']}" if news and news.get("ticker") else "") + ("　（デモ放送）" if tc.dry else ""))
+    emb.timestamp = datetime.now(timezone.utc)
+    return emb
+
+async def taboo_send_case(tc):
+    view = TabooCaseView(tc.guild.id, tc.member.id, tc.name, tc.bounty, tc.fine, tc.dry)
+    view.message = await taboo_send(tc.channel, content=f"📁 **事件簿 #{tc.no:04d}**　{tc.name}　懸賞金 **{tc.bounty:,}コイン** ／ 罰金 {tc.fine}コイン\n🚔 逮捕＝懸賞金GET　👁️ 目撃＝+10　🙏 2人以上でかばう＝罰金半額返還（120秒）", view=view)
+    return view
+
+async def taboo_run_full(tc, forced_scene=None):
+    gid = tc.guild.id; only = None if taboo_cfg(gid, "broadcast") else tc.channel
+    siren = random.choice(TABOO_SIRENS) + (f"\n# 🌡️ 警戒レベル {tc.level}【{HEAT_NAMES[tc.level]}】" if tc.level >= 2 else "") + ("\n@everyone" if TABOO_ANNOUNCE_EVERYONE else "")
+    await taboo_broadcast(tc.guild, content=siren, everyone=TABOO_ANNOUNCE_EVERYONE, only=only)
+    await asyncio.sleep(1.5)
+    news = None
+    with contextlib.suppress(Exception): news = await taboo_ai_news(tc)
+    png = None
+    if taboo_cfg(gid, "images") and await mn_ensure_font():
+        avatar = None
+        with contextlib.suppress(Exception): avatar = await tc.member.display_avatar.replace(size=256).read()
+        with contextlib.suppress(Exception): png = await asyncio.to_thread(render_taboo_banner, tc.name, tc.n, tc.level, tc.tier, tc.bounty, tc.no, tc.combo, avatar)
+    await taboo_broadcast(tc.guild, embed=taboo_announce_embed(tc, news, bool(png)), png=png, only=only)
+    if tc.n > 0 and tc.n % 5 == 0:
+        t, b = random.choice(TABOO_MILESTONES)
+        await taboo_send(tc.channel, embed=discord.Embed(title=tc.fmt(t), description=tc.fmt(b), color=0xF1C40F))
+    await taboo_send(tc.channel, content=f"👁️ {tc.member.mention}", mention=tc.member)
+    await asyncio.sleep(1.0)
+    name = forced_scene or taboo_pick_scene(tc)
+    taboo_last_scene[gid] = name
+    await TABOO_SCENES[name][0](tc)
+    if not tc.skip_sentence: await taboo_sentence(tc)
+    else: await taboo_send(tc.channel, content=f"📈 現在 **{tc.n}回** ／ 称号 **{tc.title}** ／ 次回違反の刑: **{taboo_next_penalty_text(tc.n)}**")
+    await taboo_send_case(tc)
+    if tc.pending_ach: await taboo_announce_ach(tc.channel, tc.name, tc.pending_ach)
+
+async def taboo_pipeline(message, matched):
+    try:
+        guild, ch, mem = message.guild, message.channel, message.author; gid = guild.id
+        name = taboo_safe_name(mem); n = taboo_add(gid, mem.id, name, 1)
+        rec, g, now = taboo_rec(gid, mem.id, name), taboo_g(gid), time.time(); g["cid"] = ch.id
+        info = taboo_log_violation(rec, g, now)
+        taboo_heat_add(g, 12 + 6 * (info["combo"] - 1), now); heat = taboo_heat(g, now)
+        tc = TabooCtx(guild, ch, mem, n); tc.rec, tc.gst, tc.combo, tc.heat, tc.level = rec, g, info["combo"], heat, taboo_level(heat)
+        tc.bounty = taboo_bounty(n, info["combo"])
+        if taboo_cfg(gid, "fines"):
+            r = eco_rec(gid, mem.id); tc.fine = min(r["coins"], taboo_fine_amount(n)); r["coins"] -= tc.fine; g["pool"] += tc.fine; rec["fines"] += tc.fine
+        tc.pending_ach = taboo_ach_after_violation(rec, info); taboo_pay_ach(gid, mem.id, tc.pending_ach)
+        await taboo_refresh_presence()
+        if now - taboo_last_heavy.get(gid, 0.0) >= TABOO_HEAVY_COOLDOWN:
+            taboo_last_heavy[gid] = now
+            await taboo_heat_slowmode(tc)
+            await taboo_run_full(tc)
+        else:
+            await taboo_send(ch, content=tc.fmt(random.choice(TABOO_LIGHT_LINES)) + f"　💰罰金{tc.fine}／COMBO ×{tc.combo}", mention=mem)
+            await taboo_sentence(tc)
+            if tc.pending_ach: await taboo_announce_ach(ch, name, tc.pending_ach)
+        if tc.level >= 4 and taboo_cfg(gid, "boss") and gid not in taboo_bosses and now - g["boss_last"] > 6 * 3600:
+            g["boss_last"] = now; await taboo_boss_spawn(guild, ch)
+        await taboo_autosave(guild)
+    except Exception as e:
+        print(f"[TABOO] pipeline error: {type(e).__name__}: {e}")
+
+async def taboo_guard(message) -> bool:
+    """禁忌語（組み込み＋鯖ごとの追加禁句）を含むメッセージだけを消す。含まないメッセージには一切触れない。True=処理済み"""
+    gid = message.guild.id if message.guild else None
+    if not taboo_detect(message.content or "", gid): return False
+    if message.guild and not message.author.bot and message.webhook_id is None:
+        st = taboo_amnesty.get(message.guild.id)
+        if st and not st["dry"] and time.time() < st["until"]:
+            v = st["victims"].setdefault(message.author.id, {"name": taboo_safe_name(message.author), "count": 0})
+            v["count"] += 1; st["msgs"].append(message)
+            return True
+    with contextlib.suppress(Exception): await message.delete()
+    me_id = bot.user.id if bot.user else 0
+    if message.author.id == me_id or message.author.bot or message.webhook_id or not message.guild: return True
+    if message.id in taboo_seen_ids: return True
+    taboo_seen_ids.append(message.id)
+    if len(taboo_seen_ids) > 500: del taboo_seen_ids[:250]
+    asyncio.create_task(taboo_pipeline(message, "x"))
+    return True
+
+# ---------- コマンド ----------
+def _taboo_is_admin(ctx): return bool(ctx.guild and ctx.author.guild_permissions.manage_guild)
+
+@bot.command(name="taboo", aliases=["違反", "禁忌"])
+async def taboo_cmd(ctx):
+    if not ctx.guild: return
+    rows = sorted([r for r in taboo_counts.values() if r.get("gid") == ctx.guild.id and r.get("ever", 0) > 0], key=lambda r: (-r["n"], -r["ever"]))[:10]
+    total = sum(r.get("ever", 0) for r in taboo_counts.values() if r.get("gid") == ctx.guild.id)
+    await taboo_post_board(ctx.channel, [("🤖 ポチ（自首）" if bot.user and r["uid"] == bot.user.id else (r.get("name") or str(r["uid"])), r["n"], r["ever"], TABOO_TITLES[taboo_tier(r["n"])], r["uid"]) for r in rows], "🚨 禁忌ランキング", f"この鯖の累計違反 {total}件 ／ 基金 {taboo_g(ctx.guild.id)['pool']:,}コイン")
+
+def taboo_me_embed(gid, member):
+    r = taboo_rec(gid, member.id); rank = 1 + sum(1 for x in taboo_counts.values() if x.get("gid") == gid and x["n"] > r["n"])
+    emb = discord.Embed(title=f"📜 {taboo_safe_name(member)} の禁忌記録", color=discord.Color.dark_red())
+    emb.add_field(name="現在 / 累計", value=f"**{r['n']}** 回 / {r['ever']} 回（{rank}位）", inline=True); emb.add_field(name="称号", value=TABOO_TITLES[taboo_tier(r["n"])], inline=True)
+    emb.add_field(name="連続日数 / 最大コンボ", value=f"{r['streak']}日 / ×{r['combo_best']}", inline=True)
+    emb.add_field(name="罰金累計", value=f"{r['fines']:,}コイン", inline=True); emb.add_field(name="逮捕/目撃/かばう", value=f"{r['arrests']} / {r['witness']} / {r['defend']}", inline=True)
+    emb.add_field(name=f"🏅 実績 {len(r['ach'])}/{len(TABOO_ACH)}", value="、".join(f"{TABOO_ACH[a][0]}{TABOO_ACH[a][1]}" for a in r["ach"] if a in TABOO_ACH) or "まだありません", inline=False)
+    emb.set_footer(text=f"次回違反の刑: {taboo_next_penalty_text(r['n'])}")
+    return emb
+
+@bot.command(name="taboo_me", aliases=["違反数"])
+async def taboo_me_cmd(ctx):
+    if ctx.guild: await ctx.send(embed=taboo_me_embed(ctx.guild.id, ctx.author), allowed_mentions=discord.AllowedMentions.none())
+
+@bot.command(name="taboo_stats", aliases=["禁忌統計"])
+async def taboo_stats_cmd(ctx):
+    if not ctx.guild: return
+    if await mn_ensure_font(): await ctx.send(file=discord.File(io.BytesIO(await asyncio.to_thread(render_taboo_stats, taboo_g(ctx.guild.id))), "stats.png"))
+    else: await ctx.send("⚠️ 日本語フォントを取得できず、画像を作れませんでした。")
+
+@bot.command(name="taboo_status", aliases=["禁忌状況"])
+async def taboo_status_cmd(ctx):
+    if ctx.guild: await ctx.send(embed=taboo_status_embed(ctx.guild.id))
+
+class TabooWordAdd(discord.ui.Modal, title="➕ 禁句を追加"):
+    word = discord.ui.TextInput(label="追加する言葉（3文字以上）", max_length=20)
+    def __init__(self, gid): super().__init__(); self.gid = gid
+    async def on_submit(self, i):
+        w = re.sub(r"\s+", "", self.word.value)
+        g = taboo_g(self.gid)
+        if len(w) < 3: return await i.response.send_message("⚠️ 3文字以上にしてください（短い言葉は誤爆の元です）。", ephemeral=True)
+        if w in g["words"] or len(g["words"]) >= 30: return await i.response.send_message("⚠️ すでに登録済みか、上限(30)です。", ephemeral=True)
+        g["words"].append(w); await i.response.send_message(f"✅ 禁句に追加しました（記号や空白を挟んだ回避も検知します）。登録数: {len(g['words'])}", ephemeral=True)
+
+class TabooWordDel(discord.ui.Select):
+    def __init__(self, gid):
+        self.gid = gid; super().__init__(placeholder="削除する禁句を選ぶ", options=[discord.SelectOption(label=w[:100], value=str(k)) for k, w in enumerate(taboo_g(gid)["words"][:25])])
+    async def callback(self, i):
+        words = taboo_g(self.gid)["words"]; k = int(self.values[0])
+        if k < len(words): words.pop(k)
+        await i.response.edit_message(content="🗑️ 削除しました。", view=None)
+
+class TabooWordsView(discord.ui.View):
+    def __init__(self, gid, uid): super().__init__(timeout=300); self.gid, self.uid = gid, uid
+    async def interaction_check(self, i):
+        if i.user.id != self.uid or not mn_has_perm(i.user, "manage_guild"):
+            await i.response.send_message("⚠️ 管理者だけが操作できます。", ephemeral=True); return False
+        return True
+    @discord.ui.button(label="追加", emoji="➕", style=discord.ButtonStyle.success)
+    async def add(self, i, b): await i.response.send_modal(TabooWordAdd(self.gid))
+    @discord.ui.button(label="削除", emoji="➖", style=discord.ButtonStyle.danger)
+    async def rm(self, i, b):
+        if not taboo_g(self.gid)["words"]: return await i.response.send_message("追加した禁句はありません。", ephemeral=True)
+        v = discord.ui.View(timeout=60); v.add_item(TabooWordDel(self.gid)); await i.response.send_message("どれを削除しますか？（本人にだけ表示）", view=v, ephemeral=True)
+    @discord.ui.button(label="一覧", emoji="📋", style=discord.ButtonStyle.secondary)
+    async def ls(self, i, b):
+        w = taboo_g(self.gid)["words"]; await i.response.send_message("📋 **追加禁句**（本人にだけ表示）\n" + ("\n".join(f"・{x}" for x in w) or "なし") + f"\n\n組み込みの禁句 {len(TABOO_WORDS)}個は常に有効です。", ephemeral=True)
+
+@bot.command(name="taboo_words")
+async def taboo_words_cmd(ctx):
+    """追加禁句の管理（管理者）。禁句そのものがチャンネルに出ないよう、操作はボタン・モーダル・本人だけに見える表示で行う"""
+    if not _taboo_is_admin(ctx): return await ctx.send("⚠️ 管理者専用です。")
+    await ctx.send(embed=discord.Embed(title="📕 禁句の管理", description=f"追加した禁句: **{len(taboo_g(ctx.guild.id)['words'])}個**（組み込み {len(TABOO_WORDS)}個）\n追加・削除・一覧は下のボタンから。内容は本人にしか表示されません。", color=discord.Color.dark_red()), view=TabooWordsView(ctx.guild.id, ctx.author.id))
+
+class TabooCfgView(discord.ui.View):
+    def __init__(self, gid, uid):
+        super().__init__(timeout=300); self.gid, self.uid = gid, uid
+        for k, key in enumerate(TABOO_CFG_LABELS):
+            b = discord.ui.Button(label=TABOO_CFG_LABELS[key], style=discord.ButtonStyle.success if taboo_cfg(gid, key) else discord.ButtonStyle.secondary, row=k // 3); b.callback = self._mk(key); self.add_item(b)
+    async def interaction_check(self, i):
+        if i.user.id != self.uid or not mn_has_perm(i.user, "manage_guild"):
+            await i.response.send_message("⚠️ 管理者だけが操作できます。", ephemeral=True); return False
+        return True
+    def _mk(self, key):
+        async def cb(i):
+            g = taboo_g(self.gid); g["cfg"][key] = not taboo_cfg(self.gid, key); await i.response.edit_message(view=TabooCfgView(self.gid, self.uid))
+        return cb
+
+@bot.command(name="taboo_config")
+async def taboo_config_cmd(ctx):
+    if not _taboo_is_admin(ctx): return await ctx.send("⚠️ 管理者専用です。")
+    await ctx.send(embed=discord.Embed(title="⚙️ 禁忌モード設定", description="緑=ON ／ 灰=OFF。ボタンで切り替えます。", color=discord.Color.dark_red()), view=TabooCfgView(ctx.guild.id, ctx.author.id))
+
+@bot.command(name="taboo_pardon")
+async def taboo_pardon_cmd(ctx, target: str = "", n: int = 1):
+    if not _taboo_is_admin(ctx): return await ctx.send("⚠️ 管理者専用です。")
+    t = find_target_member(ctx.guild, target)
+    if not t: return await ctx.send("⚠️ `!taboo_pardon <ユーザー> [回数]`")
+    r = taboo_rec(ctx.guild.id, t.id, taboo_safe_name(t)); r["n"] = max(0, r["n"] - max(1, n))
+    await ctx.send(f"🕊️ **{taboo_safe_name(t)}** の違反を{max(1, n)}回ぶん恩赦しました。（現在 {r['n']}回）", allowed_mentions=discord.AllowedMentions.none())
+
+@bot.command(name="taboo_boss")
+async def taboo_boss_cmd(ctx):
+    if not _taboo_is_admin(ctx): return await ctx.send("⚠️ 管理者専用です。")
+    if not await taboo_boss_spawn(ctx.guild, ctx.channel): await ctx.send("⚠️ すでにボスが出現しています。")
+
+@bot.command(name="taboo_weekly")
+async def taboo_weekly_cmd(ctx):
+    if not _taboo_is_admin(ctx): return await ctx.send("⚠️ 管理者専用です。")
+    g = taboo_g(ctx.guild.id); g["cid"] = ctx.channel.id
+    if not await taboo_weekly_tick(force_gid=ctx.guild.id): await ctx.send("先週の記録がまだありません。")
+
 @bot.command(name="taboo_demo")
 async def taboo_demo_cmd(ctx, *, args: str = ""):
-    """管理者用リハーサル。実際の違反回数・タイムアウト・名札は一切変えず、演出だけ全鯖に流す。
-    例: !taboo_demo 7 / !taboo_demo 5 court / !taboo_demo list"""
-    if not ctx.guild or not ctx.author.guild_permissions.manage_guild: return await ctx.send("⚠️ 管理者専用です。")
+    """管理者用リハーサル。実際の記録・刑・コインは変えず、演出だけ流す。例: !taboo_demo 7 / !taboo_demo 5 court / !taboo_demo boss / !taboo_demo weekly / !taboo_demo list"""
+    if not _taboo_is_admin(ctx): return await ctx.send("⚠️ 管理者専用です。")
     toks = args.split()
     if toks and toks[0] == "list":
-        return await ctx.send("🎬 **シーン一覧**（種別: straight=ひっくり返らない / fake=フェイント / twist=ひっくり返る）\n" + "\n".join(f"・`{k}` ({v[1]} / 違反{v[2]}回〜)" for k, v in TABOO_SCENES.items()))
+        return await ctx.send("🎬 **シーン一覧**（straight=ひっくり返らない / fake=フェイント / twist=ひっくり返る）\n" + "\n".join(f"・`{k}` ({v[1]} / 違反{v[2]}回〜)" for k, v in TABOO_SCENES.items()) + "\n特別: `boss`（ボス戦デモ）／`weekly`（先週ランキング）")
+    if toks and toks[0] == "boss":
+        b = await taboo_boss_spawn(ctx.guild, ctx.channel, dry=True, hp=300, secs=90)
+        return await ctx.send("🎬 **ボス戦デモ**（90秒・報酬なし）。ボタンで攻撃してみよう。" if b else "⚠️ すでにボスが出現しています。")
+    if toks and toks[0] == "weekly":
+        g = taboo_g(ctx.guild.id); g["cid"] = ctx.channel.id; prev = taboo_weekid(time.time() - 7 * 86400); rows = taboo_week_rows(ctx.guild.id, prev) or taboo_week_rows(ctx.guild.id, taboo_weekid())
+        return await taboo_post_board(ctx.channel, rows, "🚨 今週の罪人ランキング（デモ）", "実際の発表は週明けに自動で行われます")
     n = int(toks[0]) if toks and toks[0].isdigit() else random.randint(1, 12)
     scene = toks[1] if len(toks) > 1 else None
     if scene and scene not in TABOO_SCENES: return await ctx.send("⚠️ そのシーンはありません。`!taboo_demo list` で確認できます。")
     tc = TabooCtx(ctx.guild, ctx.channel, ctx.author, max(1, n), dry=True)
-    await ctx.send(f"🎬 **デモ開始**：違反{tc.n}回目の想定で、全鯖放送から流します。（実際の記録・刑・名札は変更されません）")
+    tc.heat = min(100.0, 12.0 * max(1, n)); tc.level = taboo_level(tc.heat); tc.combo = 1 + n % 4; tc.fine = taboo_fine_amount(max(1, n)); tc.bounty = taboo_bounty(max(1, n), tc.combo)
+    await ctx.send(f"🎬 **デモ開始**：違反{tc.n}回目の想定（警戒Lv{tc.level}）。実際の記録・刑・コインは変更されません。")
     await taboo_run_full(tc, forced_scene=scene)
 
+# ---------- メニュー用ハンドラ（登録はメニュー基盤の後で行う）----------
+async def taboo_h_status(ctx, v): await ctx.say(embed=taboo_status_embed(ctx.gid))
+async def taboo_h_me(ctx, v): await ctx.say(embed=taboo_me_embed(ctx.gid, ctx.user), ephemeral=True)
+async def taboo_h_stats(ctx, v):
+    if not await mn_ensure_font(): return await ctx.say("⚠️ 日本語フォントを取得できず、画像を作れませんでした。", ephemeral=True)
+    await ctx.say(file=discord.File(io.BytesIO(await asyncio.to_thread(render_taboo_stats, taboo_g(ctx.gid))), "stats.png"))
+async def taboo_h_board(ctx, v):
+    rows = sorted([r for r in taboo_counts.values() if r.get("gid") == ctx.gid and r.get("ever", 0) > 0], key=lambda r: (-r["n"], -r["ever"]))[:10]
+    await taboo_post_board(ctx.channel, [(r.get("name") or str(r["uid"]), r["n"], r["ever"], TABOO_TITLES[taboo_tier(r["n"])], r["uid"]) for r in rows], "🚨 禁忌ランキング", f"基金 {taboo_g(ctx.gid)['pool']:,}コイン")
+    await ctx.say("🚨 ランキングを表示しました。", ephemeral=True)
+
+
 # =====================================================================
-# --- 9.8 会話エンジン (CV) : 場の流れ・長期記憶・感情・順序制御・重複防止 ---
+# --- 9.8 会話エンジン v3 (CV) : 継続会話・自発参加・リアクション・編集/削除追従・マルチメディア理解 ---
 #  ※ 人格プロンプト(RP_MAP等)・台詞・返信フォーマットは一切変更しない。
-#    「会話を支える裏側」だけを強化する。!convo off で従来と同じ動作に戻せる。
+#    「会話の体験」と、それを支える裏側だけを強化する。!convo off で従来と同じ動作に戻せる。
 # =====================================================================
 import difflib
-from collections import deque
+from collections import deque, OrderedDict
 
-CV_ENABLED = True          # False にすると v2 の文脈・記憶機能を全停止（従来動作）
+CV_ENABLED = True          # False にすると v3 の文脈・記憶・自発機能を全停止（従来動作）
 CV_LOG_MAX = 60            # チャンネルごとに保持する直近メッセージ数
 CV_CONTEXT_LINES = 14      # AIに渡す「直近の場の流れ」の行数
 CV_LINE_CHARS = 160        # 1行あたりの最大文字数
@@ -1467,9 +2141,39 @@ CV_FACT_MAX = 30           # 1人あたりの記憶の最大数
 CV_RECALL_K = 6            # 返答時に思い出す記憶の数
 CV_CALL_TIMEOUT = 75       # AI応答の待ち時間上限(秒)
 CV_ME = "自分"             # ログ上でのbot自身の呼び名
+CV_CALL_NAMES = ["ポチ", "ぽち"]   # 名前を呼ばれたら（@なしでも）反応する
+CV_FOLLOWUP_SEC = 75       # 返答した相手の続きの発言を「会話の続き」と見なす秒数
+CV_CHIME_COOLDOWN = 90     # 自発参加の最短間隔(秒)
+CV_CHIME_CAP = {1: 4, 2: 8, 3: 14}            # 自発参加の1時間あたり上限（レベル別）
+CV_CHIME_BASE = {1: 0.10, 2: 0.22, 3: 0.38}   # 自発参加の基本確率（レベル別）
+CV_HUSH_SEC = 1800         # 「静かに」と言われたら自発発言を控える秒数
+CV_REPLY_MAP_MAX = 300
+CV_MAX_MEDIA_BYTES = 8 * 1024 * 1024
 CV_IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+CV_AUDIO_EXT = (".ogg", ".mp3", ".wav", ".m4a", ".flac", ".opus", ".aac")
+CV_VIDEO_EXT = (".mp4", ".mov", ".mkv")
+CV_TEXT_EXT = (".txt", ".md", ".py", ".js", ".ts", ".json", ".csv", ".log", ".html", ".css", ".java", ".c", ".cpp", ".cs", ".go", ".rs", ".yaml", ".yml", ".xml", ".sql", ".sh", ".ini", ".toml")
+CV_DEFAULT_MIME = {"audio": "audio/ogg", "video": "video/mp4", "pdf": "application/pdf"}
+CV_MEDIA_DEFAULT_TEXT = {"audio": "添付の音声を聞いて、内容に返事して。", "video": "添付の動画を見て、内容に返事して。",
+                         "pdf": "添付のPDFを読んで、内容に返事して。", "text": "添付のファイルを読んで、内容に返事して。"}
 CV_BAD_WORDS = ["バカ", "死ね", "使えない", "ゴミ", "カス", "無能", "ポンコツ"]
 CV_GOOD_WORDS = ["ありがとう", "すごい", "天才", "助かる", "可愛い", "好き", "有能"]
+CV_HUSH_WORDS = ["黙れ", "だまれ", "うるさい", "静かに", "しゃべるな", "喋るな", "黙って"]
+CV_QUESTION_WORDS = ["?", "？", "どう思う", "どうする", "誰か", "知ってる", "分かる人", "教えて", "ない？", "かな"]
+CV_HYPE_WORDS = ["草", "ｗｗ", "www", "笑", "やば", "すご", "ありえ", "まじ", "マジ", "最高", "天才"]
+CV_REACT_MAP = [
+    (("草", "ｗｗ", "www", "笑", "lol"), "😂"), (("ありがとう", "感謝", "助かった"), "🙏"),
+    (("おめでとう", "合格", "優勝", "達成"), "🎉"), (("つらい", "しんどい", "悲しい", "泣", "疲れた"), "🥺"),
+    (("すごい", "やばい", "天才", "最高"), "🔥"), (("おはよう",), "☀️"), (("おやすみ",), "🌙"),
+]
+CV_FB_GOOD = {"👍", "❤️", "😂", "🤣", "🥰", "🔥", "💯"}
+CV_FB_BAD = {"👎", "😡", "💢", "🤮"}
+CV_CHIME_HINT = ("\n【割り込み判断】これは誰からも呼ばれていない、会話への自発的な参加の場面。"
+                 "混ざる価値がある（面白い・役に立つ・自然に乗れる）と思えば、いつものキャラのまま一言だけ返す。"
+                 "価値がなければ『[PASS]』とだけ出力する。")
+CV_REGEN_HINT = "\n【再生成】さっきの返答とは別の言い方・別の切り口で返し直すこと（キャラは変えない）。"
+CV_STARTER_HINT = ("\n【自発話題】しばらく誰も話していない。上の背景（あらすじ・直近の流れ・覚えていること）から話題を1つ選び、"
+                   "いつものキャラのまま自分から自然に話しかける。無理なら『[PASS]』とだけ出力する。")
 # 個人情報っぽいものは絶対に記憶しない
 CV_SENSITIVE = re.compile(r"(パスワード|暗証|カード番号|クレジット|住所|電話番号|本名|マイナンバー|口座|\d{7,}|[\w.+-]+@[\w-]+\.[\w.-]+|https?://)", re.I)
 
@@ -1479,19 +2183,31 @@ cv_pending = {}           # cid -> 未要約の人間発言数
 cv_digest_busy = set()
 cv_digest_last = {}       # cid -> 最後に要約した時刻
 cv_digest_upto = {}       # cid -> ここまで要約済みの時刻
-cv_summary = {}           # "cid" -> {"text", "ts"}   ※バックアップ対象
+cv_summary = {}           # "cid" -> {"text", "ts"}                 ※バックアップ対象
 cv_mem = {}               # "gid:uid" -> {name, facts, aff, stress, last, n}   ※バックアップ対象
+cv_cfg = {}               # "cid" -> {cv, alive, lvl, react}        ※バックアップ対象
 cv_turns = {}             # (cid, uid) -> {"busy", "pending"}
 cv_recent_replies = {}    # cid -> 直近の自分の返答
 cv_bot_chain = {}         # cid -> botどうしの往復タイムスタンプ(無限ループ防止)
 cv_search_cache = {}
 cv_prefilled = set()
-cv_stats = {"turns": 0, "merged": 0, "dups": 0, "digests": 0, "facts": 0, "timeouts": 0, "search_hit": 0, "crafts": 0, "crisis": 0, "sem_ok": 0, "sem_fail": 0}
+cv_last_turn = {}         # cid -> {"uid", "ts"}  最後に返答した相手（継続会話の判定用）
+cv_reply_map = OrderedDict()   # ユーザー発言ID -> {cid, uid, bot_mids, ts}
+cv_bot_to_user = {}       # botの発言ID -> ユーザー発言ID
+cv_resync_busy = set()
+cv_chime_hist = {}        # cid -> 自発参加した時刻のリスト
+cv_chime_busy = set()
+cv_hush = {}              # cid -> 静かにしている期限
+cv_last_react = {}        # cid -> 最後に自動リアクションした時刻
+cv_last_starter = {}      # cid -> 最後に自発話題を振った時刻
+cv_stats = {"turns": 0, "merged": 0, "dups": 0, "digests": 0, "facts": 0, "timeouts": 0, "search_hit": 0,
+            "followups": 0, "chimes": 0, "reacts": 0, "regens": 0, "starters": 0, "media": 0}
 
-def cv_export(): return {"mem": cv_mem, "summary": cv_summary}
+def cv_conf(cid): return cv_cfg.setdefault(str(cid), {"cv": True, "alive": False, "lvl": 2, "react": True})
+def cv_export(): return {"mem": cv_mem, "summary": cv_summary, "cfg": cv_cfg}
 def cv_import(d):
     if not isinstance(d, dict): return
-    cv_mem.update(d.get("mem", {})); cv_summary.update(d.get("summary", {}))
+    cv_mem.update(d.get("mem", {})); cv_summary.update(d.get("summary", {})); cv_cfg.update(d.get("cfg", {}))
 
 # ---------- 基本ユーティリティ ----------
 def cv_clean_text(s, limit=CV_LINE_CHARS):
@@ -1509,11 +2225,22 @@ def cv_rel(sec):
     if sec < 86400: return f"{sec // 3600}時間前"
     return f"{sec // 86400}日前"
 
+def cv_media_kind(att):
+    fn, ct = (getattr(att, "filename", "") or "").lower(), (getattr(att, "content_type", "") or "").lower()
+    if ct.startswith("image/") or fn.endswith(CV_IMG_EXT): return "image"
+    if ct.startswith("audio/") or fn.endswith(CV_AUDIO_EXT): return "audio"
+    if ct.startswith("video/") or fn.endswith(CV_VIDEO_EXT): return "video"
+    if ct == "application/pdf" or fn.endswith(".pdf"): return "pdf"
+    if ct.startswith("text/") or fn.endswith(CV_TEXT_EXT): return "text"
+    return None
+
+def cv_att_label(a):
+    return {"image": "[画像]", "audio": "[音声]", "video": "[動画]", "pdf": "[PDF]", "text": "[ファイル]"}.get(cv_media_kind(a), "[ファイル]")
+
 def cv_msg_text(message):
     t = getattr(message, "clean_content", None)
     if t is None: t = message.content or ""
-    extra = []
-    if getattr(message, "attachments", None): extra.append("[画像/ファイル]")
+    extra = [cv_att_label(a) for a in (getattr(message, "attachments", None) or [])][:3]
     if getattr(message, "stickers", None): extra.append("[スタンプ]")
     return cv_clean_text((t + " " + " ".join(extra)).strip())
 
@@ -1538,6 +2265,13 @@ def cv_defang(text):
     """AIの出力で意図せず全員メンションが飛ばないようにする"""
     return (text or "").replace("@everyone", "@\u200beveryone").replace("@here", "@\u200bhere")
 
+def cv_call_names():
+    names = list(CV_CALL_NAMES)
+    if bot.user:
+        for n in (getattr(bot.user, "display_name", None), getattr(bot.user, "name", None)):
+            if n and len(n) >= 2: names.append(str(n))
+    return [n.lower() for n in names]
+
 # ---------- 場の流れ(ログ) ----------
 def cv_record(message):
     """全メッセージを軽量に記録（削除済みの禁忌語・コマンドは入れない）"""
@@ -1553,6 +2287,11 @@ def cv_record(message):
                 asyncio.create_task(cv_digest(cid))
     except Exception as ex: print(f"[CV] record error: {ex}")
 
+def cv_log_update(message):
+    for e in cv_log.get(message.channel.id, []):
+        if e["mid"] == message.id:
+            e["c"] = cv_msg_text(message) or e["c"]; break
+
 async def cv_prefill(channel):
     """再起動直後など、ログが空のときだけ過去の流れを一度だけ取り込む"""
     cid = channel.id
@@ -1567,6 +2306,31 @@ async def cv_prefill(channel):
         e = cv_make_entry(m, ts=m.created_at.timestamp())
         if e: dq.append(e)
 
+# ---------- 継続会話（@なしでも「自分に話している」と分かる） ----------
+def cv_is_addressed(message):
+    """返信先がbot / 名前を呼ばれた / 返答直後の同じ相手の続き、のどれかなら会話の続きとみなす"""
+    if message.author.bot or not message.guild or not CV_ENABLED: return False
+    if not cv_conf(message.channel.id).get("cv", True): return False
+    c = message.content or ""
+    if c.startswith(("!", "！")): return False
+    me_id = bot.user.id if bot.user else 0
+    ref = getattr(message, "reference", None)
+    r = getattr(ref, "resolved", None) if ref else None
+    if r is not None and getattr(getattr(r, "author", None), "id", None) == me_id: return True
+    low = c.lower()
+    if any(n in low for n in cv_call_names()): return True
+    last = cv_last_turn.get(message.channel.id)
+    if last and last["uid"] == message.author.id and time.time() - last["ts"] <= CV_FOLLOWUP_SEC:
+        for e in reversed(cv_log.get(message.channel.id, [])):
+            if e["t"] <= last["ts"]: break
+            if not e["bot"] and e["uid"] != message.author.id: return False     # 他の人が割って入ったら途切れ
+        cv_stats["followups"] += 1
+        return True
+    return False
+
+def cv_note_hush(message, raw, addressed):
+    if addressed and any(w in raw for w in CV_HUSH_WORDS): cv_hush[message.channel.id] = time.time() + CV_HUSH_SEC
+
 # ---------- 長期記憶 ----------
 def cv_user_rec(gid, uid, name=""):
     r = cv_mem.setdefault(_tkey(gid or 0, uid), {"name": name, "facts": [], "aff": 50.0, "stress": 0.0, "last": time.time(), "n": 0})
@@ -1577,16 +2341,14 @@ def cv_bigrams(s):
     s = re.sub(r"\s+", "", (s or "").lower())
     return {s[i:i + 2] for i in range(len(s) - 1)}
 
-def cv_recall(rec, query, k=CV_RECALL_K, sem=None):
+def cv_recall(rec, query, k=CV_RECALL_K):
     facts = rec.get("facts", [])
     if not facts: return []
     qb, now, scored = cv_bigrams(query), time.time(), []
     for f in facts:
         fb = cv_bigrams(f["t"])
         ov = len(qb & fb) / ((len(fb) ** 0.5) or 1)
-        sv = (sem or {}).get(f["t"])
-        sb = max(0.0, sv - 0.55) * 8.0 if sv is not None else 0.0     # 意味の近さ（埋め込み）
-        scored.append((ov * 2.0 + sb + f.get("w", 1.0) * 0.3 + (0.3 if now - f.get("ts", 0) < 7 * 86400 else 0.0), f))
+        scored.append((ov * 2.0 + f.get("w", 1.0) * 0.3 + (0.3 if now - f.get("ts", 0) < 7 * 86400 else 0.0), f))
     scored.sort(key=lambda x: -x[0])
     return [f["t"] for _, f in scored[:k]]
 
@@ -1690,7 +2452,10 @@ async def cv_digest(cid, force=False):
         cv_digest_busy.discard(cid)
 
 # ---------- 文脈ブロック（ユーザー入力の前に付ける背景情報。台詞・口調は一切指示しない） ----------
-def cv_build_context(message, raw_clean, rec, craft="", sem=None):
+CV_CTX_HEAD = "━━ 会話の背景情報（参考。台詞・口調・キャラは普段のまま変えないこと） ━━\n"
+CV_CTX_TAIL = "\n※背景は、話の流れに自然に合うときだけさりげなく拾い、無理に持ち出さない。\n━━━━━━━━━━━━━━━━\n"
+
+def cv_build_context(message, raw_clean, rec):
     cid, now = message.channel.id, time.time()
     entries = [e for e in cv_log.get(cid, []) if e["mid"] != message.id]
     recent = entries[-CV_CONTEXT_LINES:]
@@ -1705,20 +2470,18 @@ def cv_build_context(message, raw_clean, rec, craft="", sem=None):
         for e in reversed(recent):
             if not e["me"] and e["a"] not in seen and e["uid"] != message.author.id: seen.add(e["a"]); names.append(e["a"])
         if names: parts.append("【この場にいる他の人】" + "、".join(names[:5]))
-    mine = cv_recall(rec, raw_clean, sem=sem)
+    mine = cv_recall(rec, raw_clean)
     if mine: parts.append(f"【{cv_name(message.author)}について覚えていること】\n" + "\n".join("・" + x for x in mine))
     others = []
     for e in reversed(recent):
         if e["me"] or e["bot"] or e["uid"] == message.author.id: continue
         r = cv_mem.get(_tkey(e["gid"], e["uid"]))
         if r and r.get("facts") and all(e["a"] not in o for o in others):
-            others.append(f"・{e['a']}: " + " / ".join(cv_recall(r, raw_clean, 2, sem=sem)))
+            others.append(f"・{e['a']}: " + " / ".join(cv_recall(r, raw_clean, 2)))
         if len(others) >= 3: break
     if others: parts.append("【他の人について覚えていること】\n" + "\n".join(others))
-    if not parts and not craft: return ""
-    head = ("━━ 会話の背景情報（参考。台詞・口調・キャラは普段のまま変えないこと） ━━\n" + "\n\n".join(parts)[:2600]
-            + "\n※背景は、話の流れに自然に合うときだけさりげなく拾い、無理に持ち出さない。\n━━━━━━━━━━━━━━━━\n") if parts else ""
-    return head + craft + "【今回の発言（これに返答する）】\n"
+    if not parts: return ""
+    return CV_CTX_HEAD + "\n\n".join(parts)[:2600] + CV_CTX_TAIL + "【今回の発言（これに返答する）】\n"
 
 # ---------- 履歴の圧縮（背景情報が履歴に積もって膨らむのを防ぐ） ----------
 def cv_compact_history(state, user_compact):
@@ -1764,212 +2527,87 @@ async def cv_call(state, payload, is_bot, clone_prompt):
         cv_stats["timeouts"] += 1
         return DummyResponse("⚠️ AI接続エラー: `応答がタイムアウトしました`")
 
-# ---------- 会話の作法（返し方の技術）: 発言の種類・感情・流れを読んで、その都度「返し方のメモ」を作る ----------
-#  ※ 台詞は作らない。キャラ・口調・台詞回しは普段のまま、「何をどの順で返すか」だけを補助する。
-CV_CRISIS_WORDS = ["死にたい", "消えたい", "自殺", "自傷", "リストカット", "リスカ", "生きていたくない", "生きるのが辛", "生きるのがつら", "生きるのがしんど", "いなくなりたい"]
-CV_VENT_WORDS = ["つらい", "辛い", "しんどい", "疲れた", "最悪", "むかつく", "ムカつく", "イライラ", "泣いた", "泣きそう", "悲しい", "寂しい", "落ち込", "へこ", "不安", "怖い", "やる気出ない", "もう嫌"]
-CV_POS_WORDS = ["嬉しい", "うれしい", "楽しい", "たのしい", "最高", "やった", "好き", "ありがとう", "助かった", "わーい", "すごい"]
-CV_ACK_WORDS = ["うん", "はい", "そうだね", "なるほど", "了解", "りょ", "ok", "ふーん", "へえ", "へー", "ほーん", "そっか", "たしかに", "確かに"]
-CV_GREET_WORDS = ["おはよう", "こんにちは", "こんばんは", "やあ", "ただいま", "おやすみ", "はじめまして", "ひさしぶり", "久しぶり"]
-CV_THANKS_WORDS = ["ありがとう", "感謝", "助かった", "助かる"]
-CV_SORRY_WORDS = ["ごめん", "すまん", "申し訳", "すみません"]
-CV_REQUEST_WORDS = ["して欲しい", "してほしい", "てくれ", "お願い", "頼む", "作って", "書いて", "教えて", "やって", "まとめて", "直して", "考えて", "調べて"]
-CV_CORRECT_WORDS = ["違う", "ちがう", "そうじゃなくて", "ちゃうやん", "間違って", "おかしい", "そうじゃない", "誤解"]
-CV_OPINION_WORDS = ["どう思う", "どっちが", "どっち", "ありかな", "どれがいい"]
-CV_REF_WORDS = ["それ", "あれ", "これ", "さっき", "その", "あの", "もう一回", "もう一度", "続き", "前の"]
-CV_QUESTION_RX = re.compile(r"[?？]|ですか|ますか|教えて|どう(?:思う|する|なの)|なぜ|なんで|どうして|いつ|どこ|誰|だれ|どれ|いくら|とは")
-CV_LAUGH_RX = re.compile(r"草|ｗ|w{2,}|笑|lol|😂|🤣", re.I)
-CV_SHARE_RX = re.compile(r"(した|てきた|だった|なった|行った|食べた|買った|見た|聞いた|もらった|かった|ちゃった|ました)")
-CV_CRISIS_NOTE = ("【最優先・安全】相手が深刻な苦痛や、自傷・自殺をほのめかしている可能性がある。この返答に限り、茶化し・煽り・ネタは控え、まず気持ちを真剣に受け止める。"
-                  "冗談や誇張かもしれなくても、一度「本気で言っているのか」を優しく確かめる。押し付けにならない形で、身近な人に話すことと、"
-                  "専門の相談先（日本なら よりそいホットライン 0120-279-338 ／ #いのちSOS 0120-061-338、どちらも24時間・無料）を一言伝える。説教や否定はしない。")
-CV_CRAFT_HINTS = {
-    "correction": "相手は直前の返答を訂正・否定している。言い訳せず、どこが違っていたかを具体的に受け止めて、言い直す。",
-    "vent": "相手は愚痴や弱音を吐いている。解決策や説教の前に、まず気持ちを一言受け止めてから話す。",
-    "multi": "質問や用件が複数ある。漏れなく、順番に全部へ答える。",
-    "request": "頼みごと。引き受けるか断るかを先にはっきりさせてから、中身を出す。",
-    "question": "質問には、まず結論（答え）を先に述べ、そのあとに補足する。",
-    "opinion": "意見を求められている。無難に濁さず、はっきり一つ選んで理由を添える。",
-    "vague": "短くて意味が曖昧。長く推測で語らず、直前の流れから指す対象が分かればそれに答え、分からなければ短く聞き返す。",
-    "ref": "「それ・あれ・さっきの」等の指示語を含む。【直前の話題】の何を指すかを踏まえて返す。",
-    "ack": "短い相づち。長々と説明せず、テンポよく短く返す（話を進める一言を添えてよい）。",
-    "greeting": "挨拶。軽く短く返し、時間帯や前回からの間隔に自然に触れてよい。",
-    "thanks": "感謝されている。軽く受け止める程度でよく、長く語らない。",
-    "sorry": "謝られている。重く扱わず、さらっと受け止める。",
-    "banter": "ふざけ・笑いの場面。説明せず、ノリとテンポを合わせて短めに返す。",
-    "share": "出来事の共有。まず反応・共感してから、話を広げる。",
-    "long": "長文。冒頭で要点を一言で受け止め、全体に目を配って返す。",
-}
-CV_CRAFT_ORDER = ["correction", "vent", "multi", "request", "question", "opinion", "vague", "ref", "ack", "greeting", "thanks", "sorry", "banter", "share", "long"]
-cv_open_q = {}      # (cid, uid) -> 自分が直前にした質問 {"q", "ts"}
+# ---------- マルチメディア理解（音声メッセージ・動画・PDF・テキスト/コードファイル） ----------
+async def cv_read_media(atts):
+    blobs, texts, kinds = [], [], []
+    for a in atts:
+        k = cv_media_kind(a)
+        if (getattr(a, "size", 0) or 0) > CV_MAX_MEDIA_BYTES: continue
+        try: data = await a.read()
+        except Exception: continue
+        if len(data) > CV_MAX_MEDIA_BYTES: continue
+        if k == "text":
+            texts.append(f"\n\n【添付ファイル: {a.filename}】\n```\n{data.decode('utf-8', errors='replace')[:12000]}\n```"); kinds.append("text")
+        else:
+            ct = (getattr(a, "content_type", "") or "").split(";")[0].strip().lower() or CV_DEFAULT_MIME[k]
+            blobs.append({"mime_type": ct, "data": data}); kinds.append(k)
+    cv_stats["media"] += len(kinds)
+    return blobs, texts, kinds
 
-def cv_acts(text, has_media=False):
-    """発言の種類を判定（ローカル処理・追加のAI呼び出しなし）"""
-    t, acts = (text or "").strip(), set()
-    n = len(t)
-    if any(w in t for w in CV_CRISIS_WORDS): acts.add("crisis")
-    if any(w in t for w in CV_VENT_WORDS): acts.add("vent")
-    if CV_QUESTION_RX.search(t): acts.add("question")
-    if len(re.findall(r"[?？]", t)) >= 2 or len(re.findall(r"(?:^|\n)\s*(?:[0-9０-９]+[.．)）]|[①-⑩])", t)) >= 2: acts.add("multi")
-    if any(w in t for w in CV_REQUEST_WORDS): acts.add("request")
-    if any(w in t for w in CV_CORRECT_WORDS): acts.add("correction")
-    if any(w in t for w in CV_OPINION_WORDS): acts.add("opinion")
-    if n <= 20 and any(t.startswith(w) for w in CV_GREET_WORDS): acts.add("greeting")
-    if any(w in t for w in CV_THANKS_WORDS): acts.add("thanks")
-    if any(w in t for w in CV_SORRY_WORDS): acts.add("sorry")
-    if n <= 8 and not has_media and "question" not in acts and any(t.lower().startswith(w) for w in CV_ACK_WORDS): acts.add("ack")
-    if n <= 6 and not has_media and re.search(r"[?？]$", t) and not acts & {"ack", "greeting", "thanks"}: acts.add("vague")
-    if CV_LAUGH_RX.search(t): acts.add("banter")
-    if n >= 250: acts.add("long")
-    if n <= 40 and any(w in t for w in CV_REF_WORDS): acts.add("ref")
-    if n >= 15 and not acts & {"question", "request", "vent", "correction"} and CV_SHARE_RX.search(t): acts.add("share")
-    return acts
+# ---------- 返信の登録（編集・削除・リアクション操作への追従用） ----------
+def cv_register_reply(user_msg, sent):
+    ids = [m.id for m in sent if m is not None and hasattr(m, "id")]
+    if not ids: return
+    cv_reply_map[user_msg.id] = {"cid": user_msg.channel.id, "uid": user_msg.author.id, "bot_mids": ids, "ts": time.time()}
+    cv_reply_map.move_to_end(user_msg.id)
+    for i in ids: cv_bot_to_user[i] = user_msg.id
+    while len(cv_reply_map) > CV_REPLY_MAP_MAX:
+        _k, v = cv_reply_map.popitem(last=False)
+        for i in v["bot_mids"]: cv_bot_to_user.pop(i, None)
 
-def cv_sentiment(text):
-    return sum(1 for w in CV_POS_WORDS if w in text) - sum(1 for w in CV_VENT_WORDS + CV_BAD_WORDS if w in text)
-
-def cv_user_trend(cid, uid):
-    """この人の直近の発言の流れから、気分の傾向と会話のテンポを読む"""
-    msgs = [e["c"] for e in cv_log.get(cid, []) if e["uid"] == uid and not e["bot"]][-5:]
-    out = []
-    if len(msgs) >= 3:
-        s = sum(cv_sentiment(m) for m in msgs)
-        if s <= -2: out.append("相手はここ数発言ずっと元気がない／苛立っている。")
-        elif s >= 2: out.append("相手はここ数発言ずっと上機嫌。")
-        if sum(len(m) for m in msgs[-3:]) / 3 <= 10: out.append("相手は短文でテンポよく話している。返しも軽くテンポよく。")
-    return out
-
-def cv_topic_pointer(message):
-    ents = [e for e in cv_log.get(message.channel.id, []) if e["mid"] != message.id]
-    prev_u = next((e for e in reversed(ents) if e["uid"] == message.author.id and not e["bot"]), None)
-    prev_me = next((e for e in reversed(ents) if e["me"]), None)
-    bits = []
-    if prev_u: bits.append(f"相手の直前の発言『{cv_clean_text(prev_u['c'], 60)}』")
-    if prev_me: bits.append(f"自分の直前の返答『{cv_clean_text(prev_me['c'], 60)}』")
-    return "【直前の話題】" + " ／ ".join(bits) if bits else ""
-
-def cv_note_reply_question(cid, uid, reply_txt):
-    """自分の返答が質問で終わっていたら覚えておく（次の発言はその返事かもしれない）"""
-    t = re.sub(r"<thought>.*?</thought>|\[[A-Z_]+(?::[^\]]*)?\]", "", reply_txt or "", flags=re.S | re.I).strip()
-    sents = [s.strip() for s in re.split(r"[。！!\n]", t) if s.strip()]
-    if sents and re.search(r"[?？]$", sents[-1]): cv_open_q[(cid, uid)] = {"q": cv_clean_text(sents[-1], 80), "ts": time.time()}
-    else: cv_open_q.pop((cid, uid), None)
-
-def cv_craft_block(message, raw, has_media, gap_prev, consume=True):
-    acts = cv_acts(raw, has_media)
-    cid, uid, lines = message.channel.id, message.author.id, []
-    oq = cv_open_q.pop((cid, uid), None) if consume else cv_open_q.get((cid, uid))
-    if "crisis" in acts:
-        cv_stats["crisis"] += 1
-        lines.append(CV_CRISIS_NOTE)
-    else:
-        for a in CV_CRAFT_ORDER:
-            if a in acts and len(lines) < 4: lines.append(CV_CRAFT_HINTS[a])
-        if oq and time.time() - oq["ts"] < 600 and "question" not in acts:
-            lines.append(f"自分が直前に「{oq['q']}」と聞いている。この発言はその返事の可能性が高い。そうなら答えを受け止めて話を進める。")
-        if gap_prev >= 6 * 3600: lines.append(f"この人と話すのは約{cv_rel(gap_prev).replace('前', '')}ぶり。")
-        lines += cv_user_trend(cid, uid)[:2]
-        lines = lines[:5]     # 多すぎるメモはかえってノイズになるので上限を設ける
-    pointer = cv_topic_pointer(message) if (acts & {"ref", "vague"}) else ""
-    if not lines and not pointer: return ""
-    cv_stats["crafts"] += 1
-    return ("━━ 会話の作法メモ（この発言への返し方の参考。台詞・口調・キャラは普段のまま変えないこと） ━━\n"
-            + "\n".join("・" + x for x in lines) + (("\n" + pointer) if pointer else "") + "\n━━━━━━━━━━━━━━━━\n")
-
-# ---------- 意味検索（言い回しが違っても関連する記憶を拾う。失敗したら黙って従来方式に戻る） ----------
-CV_EMBED_MODELS = ["models/text-embedding-004", "models/gemini-embedding-001"]
-cv_embed_state = {"until": 0.0, "model": 0}
-cv_vec = {}
-
-def cv_cos(a, b):
-    dot = sum(x * y for x, y in zip(a, b)); na = sum(x * x for x in a) ** 0.5; nb = sum(y * y for y in b) ** 0.5
-    return dot / (na * nb) if na and nb else 0.0
-
-def cv_embed_sync(texts):
-    last = None
-    for off in range(len(CV_EMBED_MODELS)):
-        idx = (cv_embed_state["model"] + off) % len(CV_EMBED_MODELS)
-        k_idx, key = gemini_pool.get_best_key()
-        try:
-            genai.configure(api_key=key)
-            emb = genai.embed_content(model=CV_EMBED_MODELS[idx], content=texts, task_type="semantic_similarity")["embedding"]
-            if emb and isinstance(emb[0], (int, float)): emb = [emb]
-            if len(emb) == len(texts):
-                cv_embed_state["model"] = idx
-                return emb
-        except Exception as e: last = e
-    raise RuntimeError(str(last))
-
-async def cv_semantic_prepare(recs, query):
-    now = time.time()
-    if now < cv_embed_state["until"] or not cv_quota_ok() or len((query or "").strip()) < 2: return {}
-    facts = list(dict.fromkeys(f["t"] for r in recs if r for f in r.get("facts", [])))
-    if not facts: return {}
-    need = [t for t in facts if t not in cv_vec][:40]
-    try: vecs = await asyncio.wait_for(asyncio.to_thread(cv_embed_sync, [query[:300]] + need), 5.0)
-    except Exception:
-        cv_embed_state["until"] = now + 1800; cv_stats["sem_fail"] += 1; return {}
-    for t, v in zip(need, vecs[1:]): cv_vec[t] = v
-    if len(cv_vec) > 3000:
-        for k in list(cv_vec)[:1500]: cv_vec.pop(k, None)
-    cv_stats["sem_ok"] += 1
-    return {t: cv_cos(vecs[0], cv_vec[t]) for t in facts if t in cv_vec}
-
-def cv_recent_recs(message, rec):
-    out, seen = [rec], {message.author.id}
-    for e in reversed(list(cv_log.get(message.channel.id, []))[-14:]):
-        if e["bot"] or e["uid"] in seen: continue
-        seen.add(e["uid"]); out.append(cv_mem.get(_tkey(e["gid"], e["uid"])))
-    return out
-
-# ---------- 1ターンの実行（従来の on_message 末尾の処理を、強化して丸ごと引き継ぐ） ----------
-async def cv_run_turn(batch):
+# ---------- 1ターンの実行 ----------
+async def cv_run_turn(batch, mode="normal", edit_targets=None, extra_hint=""):
+    """mode: normal=呼ばれた / chime=自発参加 / regen=作り直し(既存の返信を編集)。送った返信メッセージのリストを返す"""
     message = batch[-1]
     ch_id = message.channel.id
     state = get_state(ch_id)
     is_cloned = ch_id in cloned_targets
-    use_cv = CV_ENABLED and state.get("cv_on", True)
+    use_cv = CV_ENABLED and cv_conf(ch_id).get("cv", True)
     now = time.time()
-    if message.author.bot:   # bot同士の無限往復を止める
+    if message.author.bot and mode == "normal":   # bot同士の無限往復を止める
         chain = [t for t in cv_bot_chain.get(ch_id, []) if now - t < 60]
-        if len(chain) >= 4: return
+        if len(chain) >= 4: return []
         chain.append(now); cv_bot_chain[ch_id] = chain
     raw_clean = "\n".join(x for x in (cv_strip_mentions(m) for m in batch) if x)
     cv_stats["turns"] += 1; cv_stats["merged"] += len(batch) - 1
-    async with message.channel.typing():
+    sent = []
+    async with (message.channel.typing() if mode != "chime" else contextlib.nullcontext()):
         try:
             state["count"] += 1
-            search_task = asyncio.create_task(cv_search(raw_clean))
-            link_task = asyncio.create_task(process_all_links_async(raw_clean)) if raw_clean else None
+            search_task = asyncio.create_task(cv_search(raw_clean)) if mode != "chime" else None
+            link_task = asyncio.create_task(process_all_links_async(raw_clean)) if (raw_clean and mode != "chime") else None
             pre_task = asyncio.create_task(cv_prefill(message.channel)) if use_cv else None
-            atts = [a for m in batch for a in m.attachments if a.filename.lower().endswith(CV_IMG_EXT)]
             ref = message.reference.resolved if (message.reference and isinstance(message.reference.resolved, discord.Message)) else None
-            if ref: atts += [a for a in ref.attachments if a.filename.lower().endswith(CV_IMG_EXT)][:2]   # 返信先の画像も見る
-            img_tasks = [download_attachment_as_pil(a) for a in atts[:4]]
-            search_res = await search_task
-            link_ctx = await link_task if link_task else ""
+            atts_all = [a for m in batch for a in m.attachments] + (list(ref.attachments)[:2] if ref else [])   # 返信先の添付も見る
+            img_tasks = [download_attachment_as_pil(a) for a in [a for a in atts_all if cv_media_kind(a) == "image"][:4]]
+            media_task = asyncio.create_task(cv_read_media([a for a in atts_all if cv_media_kind(a) in ("audio", "video", "pdf", "text")][:3]))
+            search_res = (await search_task) if search_task else ""
+            link_ctx = (await link_task) if link_task else ""
             if pre_task: await pre_task
             valid_imgs = [i for i in await asyncio.gather(*img_tasks) if i] if img_tasks else []
+            blobs, file_texts, kinds = await media_task
 
             reply_ctx = f"【返信対象 ({ref.author.display_name})】: {ref.clean_content[:300]}\n" if (ref and ref.clean_content) else ""
             ctx_block, call_state = "", state
             if use_cv:
                 rec = cv_user_rec(message.guild.id if message.guild else 0, message.author.id, cv_name(message.author))
-                gap_prev = (time.time() - rec.get("last", time.time())) if rec.get("n", 0) > 0 else 0.0
                 if not message.author.bot:
-                    cv_mood_update(rec, raw_clean)
+                    if mode == "normal": cv_mood_update(rec, raw_clean)
                     call_state = dict(state); call_state["stress"], call_state["affection"] = int(rec["stress"]), int(rec["aff"])
-                sem = await cv_semantic_prepare(cv_recent_recs(message, rec), raw_clean)
-                craft = cv_craft_block(message, raw_clean, bool(valid_imgs), gap_prev) if not message.author.bot else ""
-                ctx_block = cv_build_context(message, raw_clean, rec, craft, sem)
-            speaker_line = f"{reply_ctx}【発言者: {message.author.display_name}】\n" + (raw_clean or "画像を分析して。")
-            in_txt = ctx_block + speaker_line + search_res + link_ctx
+                ctx_block = cv_build_context(message, raw_clean, rec)
+            default_txt = CV_MEDIA_DEFAULT_TEXT[kinds[0]] if (not raw_clean and not valid_imgs and kinds) else "画像を分析して。"
+            speaker_line = f"{reply_ctx}【発言者: {message.author.display_name}】\n" + (raw_clean or default_txt)
+            in_txt = ctx_block + speaker_line + search_res + link_ctx + "".join(file_texts) + extra_hint
             clone_prompt = cloned_targets[ch_id]["prompt"] if is_cloned else None
+            parts = valid_imgs + blobs
+            payload = (parts + [in_txt]) if parts else in_txt
 
             hist_obj = call_state.get("history")
-            payload = (valid_imgs + [in_txt]) if valid_imgs else in_txt
             res = await cv_call(call_state, payload, message.author.bot, clone_prompt)
-            if use_cv and not valid_imgs and cv_is_dup(ch_id, res.text):      # 直前と同じ言い回しなら一度だけ言い直させる
+            if mode == "chime":     # 混ざる価値がなければ黙る
+                t = (res.text or "").strip()
+                if not t or t.startswith("⚠️") or "[PASS]" in t[:16].upper(): return []
+            if use_cv and not parts and cv_is_dup(ch_id, res.text):      # 直前と同じ言い回しなら一度だけ言い直させる
                 cv_stats["dups"] += 1
                 call_state["history"] = hist_obj
                 res2 = await cv_call(call_state, in_txt + "\n【注意】直前の自分の返答と同じ言い回しの使い回しは避け、別の言い方・別の切り口で返すこと（キャラは変えない）。", message.author.bot, clone_prompt)
@@ -1985,21 +2623,37 @@ async def cv_run_turn(batch):
             reply_txt = cv_defang(reply_txt)
             if not reply_txt and not gen_img: reply_txt = "..."
             cv_recent_replies[ch_id] = (cv_recent_replies.get(ch_id, []) + [reply_txt])[-5:]
-            cv_note_reply_question(ch_id, message.author.id, reply_txt)
 
             if (imp := mimic_targets.get(ch_id) or (cloned_targets[ch_id]["target"] if is_cloned else None)) and isinstance(message.channel, discord.TextChannel):
-                if await send_as_webhook(message.channel, imp, reply_txt, file=gen_img): return
+                if await send_as_webhook(message.channel, imp, reply_txt, file=gen_img): return []
 
-            am = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=not message.author.bot)
-            for idx, chunk in enumerate(smart_chunks(reply_txt) if reply_txt else [""]):
-                sf = gen_img if idx == 0 else None
-                if idx == 0:
-                    try: await message.reply(chunk, file=sf, allowed_mentions=am)
-                    except Exception: await message.channel.send(chunk, file=sf, allowed_mentions=am)
-                else: await message.channel.send(chunk, file=sf, allowed_mentions=am)
+            am = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=(mode == "normal" and not message.author.bot))
+            chunks = smart_chunks(reply_txt) if reply_txt else [""]
+            olds = list(edit_targets or [])
+            if olds and not gen_img:      # 作り直し/編集追従: 既存の返信を書き換える
+                for idx, chunk in enumerate(chunks):
+                    if idx < len(olds):
+                        try: await olds[idx].edit(content=chunk); sent.append(olds[idx]); continue
+                        except Exception: pass
+                    sent.append(await message.channel.send(chunk, allowed_mentions=am))
+                for extra in olds[len(chunks):]:
+                    with contextlib.suppress(Exception): await extra.delete()
+            else:
+                for idx, chunk in enumerate(chunks):
+                    sf = gen_img if idx == 0 else None
+                    if idx == 0:
+                        try: sent.append(await message.reply(chunk, file=sf, allowed_mentions=am))
+                        except Exception: sent.append(await message.channel.send(chunk, file=sf, allowed_mentions=am))
+                    else: sent.append(await message.channel.send(chunk, file=sf, allowed_mentions=am))
+                for old in olds:
+                    with contextlib.suppress(Exception): await old.delete()
+            if sent:
+                if mode in ("normal", "chime"): cv_last_turn[ch_id] = {"uid": message.author.id, "ts": time.time()}
+                cv_register_reply(message, sent)
         except Exception as e:
             print(f"処理エラー: {e}")
             with contextlib.suppress(Exception): await message.channel.send(f"⚠️ 内部エラー (`!fix` でリセット可能): `{e}`")
+    return sent
 
 async def cv_submit(message):
     """同じ人の連続投稿は順番待ちにして、返答の後にまとめて1ターンとして処理する（待たせずに最初の1通目は即返答）"""
@@ -2015,6 +2669,197 @@ async def cv_submit(message):
             batch, t["pending"] = t["pending"][:], []
     finally:
         t["busy"] = False
+
+# ---------- 自発参加（!alive on で有効。呼ばれていない会話にも、空気を読んで混ざる） ----------
+def cv_memory_hit(message, raw):
+    qb = cv_bigrams(raw)
+    if len(qb) < 3: return False
+    seen = set()
+    for e in reversed(list(cv_log.get(message.channel.id, []))[-12:]):
+        if e["bot"] or e["uid"] in seen: continue
+        seen.add(e["uid"])
+        r = cv_mem.get(_tkey(e["gid"], e["uid"]))
+        for f in (r or {}).get("facts", []):
+            fb = cv_bigrams(f["t"])
+            if fb and len(qb & fb) / len(fb) >= 0.34: return True
+    return False
+
+def cv_chime_score(message, raw):
+    score = 0
+    if any(w in raw for w in CV_QUESTION_WORDS): score += 2
+    if any(w in raw for w in CV_HYPE_WORDS): score += 1
+    if len(raw) >= 14: score += 1
+    now = time.time()
+    if len([e for e in cv_log.get(message.channel.id, []) if not e["bot"] and now - e["t"] < 60]) >= 3: score += 1
+    if cv_memory_hit(message, raw): score += 2
+    return score
+
+def cv_chime_ok(cid, lvl):
+    now = time.time()
+    if now < cv_hush.get(cid, 0): return False
+    log = cv_log.get(cid, [])
+    if any(e["me"] and now - e["t"] < CV_CHIME_COOLDOWN for e in list(log)[-6:]): return False
+    if now - cv_last_turn.get(cid, {}).get("ts", 0) < CV_CHIME_COOLDOWN: return False      # 直前に自分が話していたら控える
+    hist = [t for t in cv_chime_hist.get(cid, []) if now - t < 3600]
+    cv_chime_hist[cid] = hist
+    return len(hist) < CV_CHIME_CAP.get(lvl, 8)
+
+async def cv_chime_run(message):
+    cid = message.channel.id
+    try:
+        sent = await cv_run_turn([message], mode="chime", extra_hint=CV_CHIME_HINT)
+        if sent:
+            cv_chime_hist.setdefault(cid, []).append(time.time()); cv_stats["chimes"] += 1
+    finally: cv_chime_busy.discard(cid)
+
+async def cv_maybe_react(message, raw, conf):
+    if not conf.get("react", True): return
+    cid, now = message.channel.id, time.time()
+    if now - cv_last_react.get(cid, 0) < 20 or random.random() > 0.5: return
+    for words, emoji in CV_REACT_MAP:
+        if any(w in raw for w in words):
+            cv_last_react[cid] = now
+            with contextlib.suppress(Exception):
+                await message.add_reaction(emoji); cv_stats["reacts"] += 1
+            return
+
+async def cv_ambient(message, raw):
+    """呼ばれていない発言に対する、自発的なリアクションと割り込み"""
+    try:
+        if message.author.bot or not message.guild or not CV_ENABLED: return
+        conf = cv_conf(message.channel.id)
+        if not (conf.get("cv", True) and conf.get("alive")): return
+        if (message.content or "").startswith(("!", "！")): return
+        await cv_maybe_react(message, raw, conf)
+        cid, lvl = message.channel.id, conf.get("lvl", 2)
+        if cid in cv_chime_busy or not cv_chime_ok(cid, lvl): return
+        t = cv_turns.get((cid, message.author.id))
+        if t and t["busy"]: return
+        score = cv_chime_score(message, raw)
+        if score >= 2 and random.random() < min(0.8, CV_CHIME_BASE.get(lvl, 0.22) * (0.5 + 0.25 * score)):
+            cv_chime_busy.add(cid)
+            asyncio.create_task(cv_chime_run(message))
+    except Exception as e: print(f"[CV] ambient error: {e}")
+
+async def cv_idle_starter(channel):
+    """しばらく誰も話していないとき、記憶や流れから自分で話題を振る"""
+    cid = channel.id
+    await cv_prefill(channel)
+    log = list(cv_log.get(cid, []))
+    if not log: return False
+    now, state = time.time(), get_state(cid)
+    parts = []
+    summ = cv_summary.get(str(cid))
+    if summ and summ.get("text"): parts.append("【ここまでのあらすじ】\n" + summ["text"])
+    parts.append("【直近の場の流れ（古い→新しい）】\n" + "\n".join(f"[{cv_rel(now - e['t'])}] {e['a']}: {e['c']}" for e in log[-8:]))
+    mem_lines, seen = [], set()
+    for e in reversed(log):
+        if e["bot"] or e["uid"] in seen: continue
+        seen.add(e["uid"]); r = cv_mem.get(_tkey(e["gid"], e["uid"]))
+        if r and r.get("facts"): mem_lines.append(f"・{e['a']}: " + " / ".join(cv_recall(r, "", 3)))
+        if len(mem_lines) >= 3: break
+    if mem_lines: parts.append("【覚えていること】\n" + "\n".join(mem_lines))
+    text = CV_CTX_HEAD + "\n\n".join(parts)[:2200] + CV_CTX_TAIL + CV_STARTER_HINT
+    call_state = dict(state); hist_obj = call_state.get("history")
+    res = await cv_call(call_state, text, False, None)
+    t = (res.text or "").strip()
+    if not t or t.startswith("⚠️") or "[PASS]" in t[:16].upper(): return False
+    state["history"] = call_state.get("history", state.get("history", []))
+    if call_state.get("history") is not hist_obj: cv_compact_history(state, "（しばらく誰も話していないので、自分から話題を振った）")
+    clean, _img = await handle_special_actions(type("Ctx", (), {"guild": getattr(channel, "guild", None), "channel": channel, "author": None, "reference": None})(), t)
+    clean = cv_defang(clean)
+    if not clean: return False
+    am = discord.AllowedMentions(everyone=False, roles=False, users=False)
+    msg = await channel.send(smart_chunks(clean)[0], allowed_mentions=am)
+    cv_last_turn[cid] = {"uid": 0, "ts": time.time()}
+    cv_stats["starters"] += 1
+    return bool(msg)
+
+async def cv_idle_tick():
+    now, hour = time.time(), datetime.now(JST).hour
+    if not (9 <= hour < 23): return
+    for cid_s, c in list(cv_cfg.items()):
+        if not (c.get("alive") and c.get("cv", True)): continue
+        cid = int(cid_s)
+        if now < cv_hush.get(cid, 0) or now - cv_last_starter.get(cid, 0) < 6 * 3600: continue
+        ch = bot.get_channel(cid)
+        if ch is None or not getattr(ch, "guild", None) or not ch.permissions_for(ch.guild.me).send_messages: continue
+        await cv_prefill(ch)
+        log = cv_log.get(cid)
+        if not log or not (90 * 60 <= now - log[-1]["t"] <= 36 * 3600): continue
+        if random.random() > {1: 0.25, 2: 0.4, 3: 0.6}.get(c.get("lvl", 2), 0.4): continue
+        cv_last_starter[cid] = now
+        with contextlib.suppress(Exception): await cv_idle_starter(ch)
+
+@tasks.loop(minutes=10.0)
+async def cv_idle_loop():
+    await cv_idle_tick()
+
+# ---------- 編集・削除・リアクションへの追従 ----------
+async def cv_regen(umid, hint=""):
+    info = cv_reply_map.get(umid)
+    if not info or umid in cv_resync_busy: return
+    cv_resync_busy.add(umid)
+    try:
+        ch = bot.get_channel(info["cid"]) or await bot.fetch_channel(info["cid"])
+        umsg = await ch.fetch_message(umid)
+        olds = []
+        for mid in info["bot_mids"]:
+            with contextlib.suppress(Exception): olds.append(await ch.fetch_message(mid))
+        if not olds: return
+        sent = await cv_run_turn([umsg], mode="regen", edit_targets=olds, extra_hint=hint)
+        if sent: cv_stats["regens"] += 1
+    except Exception as e: print(f"[CV] regen error: {e}")
+    finally: cv_resync_busy.discard(umid)
+
+async def cv_on_edit(before, after):
+    """発言を編集したら、それに対する返信も新しい内容で作り直す"""
+    if after.author.bot: return
+    cv_log_update(after)
+    if (before.content or "") == (after.content or ""): return
+    info = cv_reply_map.get(after.id)
+    if info and time.time() - info["ts"] < 1800: await cv_regen(after.id)
+
+@bot.event
+async def on_raw_message_delete(payload):
+    """発言を消したら、それに対する自分の返信も片付ける（10分以内）"""
+    try:
+        info = cv_reply_map.pop(payload.message_id, None)
+        if not info or time.time() - info["ts"] > 600: return
+        ch = bot.get_channel(info["cid"])
+        if ch is None: return
+        for mid in info["bot_mids"]:
+            cv_bot_to_user.pop(mid, None)
+            with contextlib.suppress(Exception): await ch.get_partial_message(mid).delete()
+    except Exception as e: print(f"[CV] delete-sync error: {e}")
+
+@bot.event
+async def on_raw_reaction_add(payload):
+    """自分の返信へのリアクション: 🔄=作り直し / 🗑️❌=削除 / 👍❤️😂等=好感度UP / 👎😡等=好感度DOWN"""
+    try:
+        if not bot.user or payload.user_id == bot.user.id: return
+        umid = cv_bot_to_user.get(payload.message_id)
+        info = cv_reply_map.get(umid) if umid is not None else None
+        if not info: return
+        emoji = str(payload.emoji)
+        mem = getattr(payload, "member", None)
+        is_owner = payload.user_id == info["uid"]
+        is_admin = bool(mem and getattr(getattr(mem, "guild_permissions", None), "manage_messages", False))
+        if emoji in ("🔄", "🔁") and (is_owner or is_admin):
+            await cv_regen(umid, CV_REGEN_HINT)
+        elif emoji in ("🗑️", "❌") and (is_owner or is_admin):
+            ch = bot.get_channel(info["cid"])
+            for mid in info["bot_mids"]:
+                cv_bot_to_user.pop(mid, None)
+                if ch is not None:
+                    with contextlib.suppress(Exception): await ch.get_partial_message(mid).delete()
+            cv_reply_map.pop(umid, None)
+        elif is_owner and (emoji in CV_FB_GOOD or emoji in CV_FB_BAD):
+            gid = getattr(payload, "guild_id", None) or 0
+            rec = cv_user_rec(gid, payload.user_id)
+            d = 1 if emoji in CV_FB_GOOD else -1
+            rec["aff"] = max(0.0, min(100.0, rec.get("aff", 50.0) + 3 * d)); rec["stress"] = max(0.0, min(100.0, rec.get("stress", 0.0) - 2 * d))
+    except Exception as e: print(f"[CV] reaction error: {e}")
 
 # ---------- コマンド ----------
 @bot.command(name="memory", aliases=["記憶"])
@@ -2041,19 +2886,43 @@ async def cv_forget_cmd(ctx, target: str = ""):
     cv_mem.pop(_tkey(gid, ctx.author.id), None)
     await ctx.send(f"🧹 **{cv_name(ctx.author)}** についての記憶を全部消しました。")
 
+CV_HELP = ("**🧩 会話エンジン v3 の使い方**\n"
+           "・**@なしで会話が続く**: 返信する／「ポチ」と呼ぶ／返答直後に続けて話す、で反応します。\n"
+           "・**自発参加**: `!alive on [1〜3]` で、呼ばれていない会話にも空気を読んで混ざります（`!alive off` で停止）。\n"
+           "・**リアクション操作**（私の返信に付ける）: 🔄=作り直し ／ 🗑️❌=削除 ／ 👍❤️😂=好感度UP ／ 👎😡=好感度DOWN\n"
+           "・**編集・削除に追従**: 発言を編集すると返信も作り直し、発言を消すと返信も消えます。\n"
+           "・**耳が増えた**: 音声メッセージ・動画・PDF・テキスト/コードファイルも読んで返事します。\n"
+           "・**記憶**: `!memory`（見る）／`!forget`（消す）／`!convo off`（従来動作に戻す・管理者）")
+
 @bot.command(name="convo", aliases=["会話"])
 async def cv_convo_cmd(ctx, mode: str = "status"):
-    st = get_state(ctx.channel.id)
+    c = cv_conf(ctx.channel.id)
+    if mode == "help": return await ctx.send(CV_HELP)
     if mode in ("on", "off"):
         if not (ctx.guild and ctx.author.guild_permissions.manage_guild): return await ctx.send("⚠️ 管理者専用です。")
-        st["cv_on"] = (mode == "on")
-        return await ctx.send(f"🧩 会話エンジンv2 を **{'ON' if st['cv_on'] else 'OFF（従来動作）'}** にしました。")
+        c["cv"] = (mode == "on")
+        return await ctx.send(f"🧩 会話エンジンv3 を **{'ON' if c['cv'] else 'OFF（従来動作）'}** にしました。")
     cid, gid = ctx.channel.id, (ctx.guild.id if ctx.guild else 0)
-    emb = discord.Embed(title="🧩 会話エンジン", color=discord.Color.blurple())
-    emb.add_field(name="このチャンネル", value=f"状態: **{'ON' if st.get('cv_on', True) and CV_ENABLED else 'OFF'}**\n場のログ: {len(cv_log.get(cid, []))}件\n未要約: {cv_pending.get(cid, 0)}/{CV_DIGEST_EVERY}\nあらすじ: {'あり' if cv_summary.get(str(cid)) else 'なし'}", inline=True)
+    emb = discord.Embed(title="🧩 会話エンジン v3", description="使い方は `!convo help`", color=discord.Color.blurple())
+    emb.add_field(name="このチャンネル", value=f"状態: **{'ON' if c.get('cv', True) and CV_ENABLED else 'OFF'}**\n自発参加: **{'ON Lv' + str(c.get('lvl', 2)) if c.get('alive') else 'OFF'}**\n場のログ: {len(cv_log.get(cid, []))}件\n未要約: {cv_pending.get(cid, 0)}/{CV_DIGEST_EVERY}\nあらすじ: {'あり' if cv_summary.get(str(cid)) else 'なし'}", inline=True)
     emb.add_field(name="記憶", value=f"人数: {len([k for k in cv_mem if k.startswith(f'{gid}:')])}人\n事実: {sum(len(v.get('facts', [])) for k, v in cv_mem.items() if k.startswith(f'{gid}:'))}件", inline=True)
-    emb.add_field(name="累計", value=f"会話ターン {cv_stats['turns']}\nまとめ処理 {cv_stats['merged']}\n重複回避 {cv_stats['dups']}\n要約 {cv_stats['digests']}回\n検索キャッシュ命中 {cv_stats['search_hit']}\n作法メモ {cv_stats['crafts']}（安全対応 {cv_stats['crisis']}） ／ 意味検索 {cv_stats['sem_ok']}回（失敗 {cv_stats['sem_fail']}）", inline=True)
+    s = cv_stats
+    emb.add_field(name="累計", value=f"会話ターン {s['turns']}（まとめ {s['merged']}）\n継続会話 {s['followups']} ／ 自発参加 {s['chimes']} ／ 自発話題 {s['starters']}\nリアクション {s['reacts']} ／ 作り直し {s['regens']}\n重複回避 {s['dups']} ／ 要約 {s['digests']}回\nメディア理解 {s['media']} ／ 検索キャッシュ {s['search_hit']}", inline=False)
     await ctx.send(embed=emb)
+
+@bot.command(name="alive", aliases=["自発"])
+async def cv_alive_cmd(ctx, mode: str = "status", arg: str = ""):
+    c = cv_conf(ctx.channel.id)
+    if mode in ("on", "off", "react"):
+        if not (ctx.guild and ctx.author.guild_permissions.manage_guild): return await ctx.send("⚠️ 管理者専用です。")
+        if mode == "on":
+            c["alive"] = True
+            if arg.isdigit(): c["lvl"] = max(1, min(3, int(arg)))
+        elif mode == "off": c["alive"] = False
+        else: c["react"] = (arg != "off")
+    lv = {1: "控えめ（1時間に最大4回）", 2: "ふつう（同8回）", 3: "おしゃべり（同14回）"}.get(c.get("lvl", 2))
+    await ctx.send(f"🗣️ **自発参加: {'ON' if c.get('alive') else 'OFF'}** ／ レベル{c.get('lvl', 2)}: {lv} ／ 自動リアクション: {'ON' if c.get('react', True) else 'OFF'}\n"
+                   "`!alive on 1〜3` / `!alive off` / `!alive react on|off`　※「静かに」「黙れ」と言うと30分おとなしくなります")
 
 @bot.command(name="digest")
 async def cv_digest_cmd(ctx):
@@ -3989,11 +4858,12 @@ async def mn_h_convo(ctx, v):
     emb.add_field(name="累計", value="\n".join(f"{k}: {x}" for k, x in cv_stats.items()), inline=False)
     await ctx.say(embed=emb)
 
-@mn_item("system", "taboo", "🚨 禁忌ランキング", "この鯖の罪人ランキング")
-async def mn_h_taboo(ctx, v):
-    rows = sorted([r for r in taboo_counts.values() if r.get("gid") == ctx.gid and r.get("ever", 0) > 0], key=lambda r: (-r["n"], -r["ever"]))[:10]
-    lines = [f"`{n + 1}.` <@{r['uid']}> 現在 **{r['n']}回**（累計 {r['ever']}）／ {TABOO_TITLES[taboo_tier(r['n'])]}" for n, r in enumerate(rows)]
-    await ctx.say(embed=discord.Embed(title="🚨 禁忌ランキング", description="\n".join(lines) or "まだ誰も罪を犯していません。", color=discord.Color.dark_red()))
+
+# ---- 禁忌モードのメニュー項目 ----
+mn_item("system", "taboo", "🚨 禁忌ランキング", "画像のランキングボード（基金つき）")(taboo_h_board)
+mn_item("system", "taboo_status", "🌡️ 禁忌ステータス", "警戒レベル・基金・ボスの状況")(taboo_h_status)
+mn_item("system", "taboo_me", "📜 自分の禁忌記録", "実績・コンボ・罰金・逮捕数（本人にだけ表示）")(taboo_h_me)
+mn_item("system", "taboo_stats", "📈 禁忌統計", "時間帯別・直近14日のグラフ画像")(taboo_h_stats)
 
 # --- 10. イベントハンドラ (毎ターン即時Web検索統合) ---
 # ※ 警告文には禁止ワード自体を含めない（自分の警告を自分で消すループ防止）
@@ -4050,7 +4920,9 @@ async def on_ready():
     print(f"Logged in as {bot.user.name} (Model: {ACTIVE_MODEL} / Fast Web Search Active)")
     await load_cloud_backup()
     await taboo_refresh_presence()
+    if not cv_idle_loop.is_running(): cv_idle_loop.start()
     if not mn_reminder_loop.is_running(): mn_reminder_loop.start()
+    if not taboo_weekly_loop.is_running(): taboo_weekly_loop.start()
     if not immortal_watchdog_loop.is_running(): immortal_watchdog_loop.start()
     if not auto_cloud_backup_loop.is_running(): auto_cloud_backup_loop.start()
 
@@ -4091,7 +4963,8 @@ async def on_message(message):
         state["vocab"] = state["vocab"][-60:]
 
     is_auto = state["base_mode"] in ["auto_full", "auto_stream", "anti_berserk", "troll_chaos", "quote_search", "meigen_search"]
-    is_mentioned = bot.user.mentioned_in(message) or isinstance(message.channel, discord.DMChannel)
+    is_mentioned = bot.user.mentioned_in(message) or isinstance(message.channel, discord.DMChannel) or cv_is_addressed(message)
+    cv_note_hush(message, raw_clean, is_mentioned)
     is_cloned, is_mimic = ch_id in cloned_targets, ch_id in mimic_targets
 
     if message.author.bot and not is_mentioned: return
@@ -4099,5 +4972,7 @@ async def on_message(message):
     if is_mentioned or is_cloned or is_mimic or (is_auto and not message.author.bot):
         if not raw_clean and not message.attachments: return
         await cv_submit(message)
+    else:
+        await cv_ambient(message, raw_clean)
 
 bot.run(os.environ.get("DISCORD_TOKEN") or os.environ.get("DISCORD_BOT_TOKEN"), reconnect=True)
