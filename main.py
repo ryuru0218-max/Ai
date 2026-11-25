@@ -1332,7 +1332,7 @@ TABOO_ACH = {
 }
 
 def taboo_weekid(now=None):
-    y, w, _ = datetime.fromtimestamp(now or time.time(), JST).isocalendar(); return f"{y}-W{w:02d}"
+    y, w, _ = datetime.fromtimestamp(time.time() if now is None else now, JST).isocalendar(); return f"{y}-W{w:02d}"
 
 def taboo_g(gid):
     g = taboo_guild.setdefault(str(gid), {})
@@ -1370,7 +1370,7 @@ def taboo_detect(text, gid=None):
     return None
 
 # ---------- 警戒度・罰金・懸賞金・記録 ----------
-def taboo_heat(g, now=None): return max(0.0, g["heat"] - ((now or time.time()) - g["heat_ts"]) / 60.0)
+def taboo_heat(g, now=None): return max(0.0, g["heat"] - ((time.time() if now is None else now) - g["heat_ts"]) / 60.0)
 def taboo_heat_add(g, amt, now=None):
     now = now or time.time(); g["heat"] = min(150.0, taboo_heat(g, now) + amt); g["heat_ts"] = now; return g["heat"]
 def taboo_level(h): return 4 if h >= 100 else 3 if h >= 70 else 2 if h >= 40 else 1 if h >= 20 else 0
@@ -1453,16 +1453,17 @@ def render_taboo_banner(name, n, level, tier, bounty, no, combo, avatar=None):
         for y0, y1 in ((0, 32), (H - 32, H)):
             x = k * 56; d.polygon([(x, y1), (x + 28, y1), (x + 28 + (y1 - y0), y0), (x + (y1 - y0), y0)], fill=(245, 200, 30))
     d.rectangle([0, 32, W, 38], fill=col); d.rectangle([0, H - 38, W, H - 32], fill=col)
-    _circle_avatar(img, avatar, 60, 120, 150, col)
-    _put(d, (250, 60), "【 緊 急 放 送 】", mn_font(40), col)
-    _put(d, (250, 112), name[:12], mn_font(74), (255, 255, 255))
-    _put(d, (250, 210), f"禁忌発動　{TABOO_TITLES[tier]}", mn_font(34), (235, 225, 225))
-    _put(d, (1050, 70), f"{n}", mn_font(190), (255, 255, 255), "ra"); _put(d, (1050, 268), "回目", mn_font(40), col, "ra")
-    chips = [f"警戒レベル {level}【{HEAT_NAMES[level]}】", f"COMBO ×{max(1, combo)}", f"懸賞金 {bounty:,}", f"放送ID #{no:04d}"]
-    x = 250
+    acc = (min(255, col[0] + 120), min(255, col[1] + 70), min(255, col[2] + 70))      # 暗い色の段階でも読めるよう明るくした強調色
+    _circle_avatar(img, avatar, 60, 120, 150, acc)
+    _put(d, (250, 58), "【 緊 急 放 送 】", mn_font(40), acc)
+    _put(d, (250, 108), name[:12], mn_font(74), (255, 255, 255))
+    _put(d, (250, 204), f"禁忌発動　{TABOO_TITLES[tier]}", mn_font(32), (235, 225, 225))
+    _put(d, (1040, 50), f"{n}", mn_font(170), (255, 255, 255), "ra"); _put(d, (1040, 232), "回目", mn_font(38), acc, "ra")
+    chips = [f"警戒Lv{level}【{HEAT_NAMES[level]}】", f"COMBO ×{max(1, combo)}", f"懸賞金 {bounty:,}", f"#{no:04d}"]
+    f = mn_font(24); x = 250
     for c in chips:
-        f = mn_font(26); w = int(d.textlength(c, font=f)) + 36
-        d.rounded_rectangle([x, 300, x + w, 346], radius=14, fill=(40, 24, 28), outline=col, width=2); _put(d, (x + 18, 308), c, f, (255, 240, 240)); x += w + 14
+        w = int(d.textlength(c, font=f)) + 30
+        d.rounded_rectangle([x, 296, x + w, 340], radius=14, fill=(40, 24, 28), outline=acc, width=2); _put(d, (x + 15, 304), c, f, (255, 240, 240)); x += w + 12
     b = io.BytesIO(); img.save(b, "PNG"); return b.getvalue()
 
 def render_taboo_docs(name, no, n, tier, sentence_lines, date_s):
@@ -1647,6 +1648,8 @@ class TabooBossView(discord.ui.View):
 async def taboo_boss_end(gid, b, victory):
     if b["done"]: return
     b["done"] = True; taboo_bosses.pop(gid, None); g = taboo_g(gid)
+    t = b.get("task")
+    if t is not None and t is not asyncio.current_task() and not t.done(): t.cancel()     # タイマーを止める
     top = sorted(b["dmg"].items(), key=lambda x: -x[1]); total = sum(d for _, d in top)
     prize = 0
     if victory and top and not b["dry"]:
@@ -1979,7 +1982,7 @@ async def taboo_guard(message) -> bool:
     return True
 
 # ---------- コマンド ----------
-def _taboo_is_admin(ctx): return bool(ctx.guild and ctx.author.guild_permissions.manage_guild)
+def _taboo_is_admin(ctx): return bool(ctx.guild and mn_has_perm(ctx.author, "manage_guild"))
 
 @bot.command(name="taboo", aliases=["違反", "禁忌"])
 async def taboo_cmd(ctx):
