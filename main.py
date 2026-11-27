@@ -388,7 +388,23 @@ async def download_attachment_as_pil(att):
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
-intents.presences = os.environ.get("PRESENCE_INTENT", "").lower() in ("1", "true", "on", "yes")   # オンライン通知用（開発者ポータルでPresence IntentをONにしてから）
+def _detect_presence_intent():
+    """オンライン通知用。開発者ポータルでPresence IntentがONなら有効化（OFFのまま要求するとBotが起動しないため、起動時に確認する）。PRESENCE_INTENT=0/1 で強制"""
+    f = os.environ.get("PRESENCE_INTENT", "").lower()
+    if f in ("1", "true", "on", "yes"): return True
+    if f in ("0", "false", "off", "no"): return False
+    tok = os.environ.get("DISCORD_TOKEN") or os.environ.get("DISCORD_BOT_TOKEN")
+    if not tok: return False
+    try:
+        import urllib.request
+        req = urllib.request.Request("https://discord.com/api/v10/oauth2/applications/@me", headers={"Authorization": f"Bot {tok}", "User-Agent": "DiscordBot (online-notify, 1.0)"})
+        with urllib.request.urlopen(req, timeout=6) as r: flags = int(json.loads(r.read().decode()).get("flags", 0))
+        ok = bool(flags & ((1 << 12) | (1 << 13)))      # GATEWAY_PRESENCE / GATEWAY_PRESENCE_LIMITED
+        print("[ONLINE] Presence Intent:", "ON → オンライン通知が使えます" if ok else "OFF → 開発者ポータル(Bot)でPresence IntentをONにして再起動すると、オンライン通知が使えます")
+        return ok
+    except Exception as e:
+        print(f"[ONLINE] Presence Intent の確認に失敗（オンライン通知は無効のまま起動します）: {e}"); return False
+intents.presences = _detect_presence_intent()
 bot = commands.Bot(command_prefix=commands.when_mentioned_or("!", "！"), intents=intents)
 
 channels_state, cloned_targets, mimic_targets, active_dungeons, last_polls = {}, {}, {}, {}, {}
@@ -3453,49 +3469,70 @@ async def cv_extras(message, raw):
     except Exception as e: print(f"[CV] extras error: {e}")
 
 
-# ---------- オンライン通知（指定した人がオフライン→オンラインになったら、決めたチャンネルでお知らせ） ----------
-#  ・Discord開発者ポータル → Bot → 「Presence Intent」をON、かつ環境変数 PRESENCE_INTENT=1 を設定すると有効になる。
-#  ・`!onlinenotify on [everyone|here|none]` を、通知してほしい本人が通知先チャンネルで打つ（サーバー管理権限が必要）。
+# ---------- オンライン通知（指定した人がオフライン→オンラインになったら、サーバーにお知らせ） ----------
+#  ・既定で「yuansan0979」を監視。コマンド操作なしで、オンラインになるたび @everyone 付きで通知する。
+#  ・監視する人は環境変数 ONLINE_WATCH（ユーザー名をカンマ区切り）で変えられる。通知先は ONLINE_CHANNEL_ID か、
+#    `!onlinenotify on` を打ったチャンネル。未指定ならサーバーのシステムチャンネル→送信できる最初のテキストチャンネル。
+#  ・Discord開発者ポータル → Bot → 「Presence Intent」をONにして再起動すると有効になる（起動時に自動判定。PRESENCE_INTENT=0/1 で強制も可）。
+ONLINE_WATCH_NAMES = {n.strip().lower() for n in (os.environ.get("ONLINE_WATCH") or "yuansan0979").split(",") if n.strip()}
 ONLINE_COOLDOWN = 1800      # 同じ人の通知の最短間隔（秒）。オン/オフを繰り返しても連打しない
-online_cfg = {}             # "gid:uid" -> {"ch": チャンネルID, "mention": "everyone"|"here"|"none", "last": 時刻}   ※バックアップ対象
+online_cfg = {}             # "gid:uid" -> {"ch": チャンネルID|None, "mention": "everyone"|"here"|"none", "last": 時刻, "off": True なら通知しない}   ※バックアップ対象
+
+def online_get_cfg(member):
+    key = f"{member.guild.id}:{member.id}"
+    c = online_cfg.get(key)
+    if c is None and str(member.name).lower() in ONLINE_WATCH_NAMES:
+        c = online_cfg[key] = {"ch": None, "mention": "everyone", "last": 0.0}
+    return c
+
+def online_pick_channel(guild, c):
+    def ok(ch): return ch is not None and hasattr(ch, "send") and ch.permissions_for(guild.me).send_messages
+    for cid in (c.get("ch"), int(os.environ.get("ONLINE_CHANNEL_ID") or 0)):
+        ch = guild.get_channel(cid) if cid else None
+        if ok(ch): return ch
+    if ok(guild.system_channel): return guild.system_channel
+    return next((ch for ch in guild.text_channels if ok(ch)), None)
+
+async def online_notify_send(ch, member, c, test=False):
+    ping = {"everyone": "@everyone ", "here": "@here "}.get(c.get("mention"), "")
+    await ch.send(f"{ping}🟢 **{cv_name(member)}** がオンラインになりました！" + ("（テスト）" if test else ""),
+                  allowed_mentions=discord.AllowedMentions(everyone=True, users=False, roles=False))
 
 @bot.command(name="onlinenotify", aliases=["オンライン通知", "online"])
 async def online_notify_cmd(ctx, mode: str = "status", target: str = "everyone"):
     if not ctx.guild: return await ctx.send("⚠️ サーバー内で使ってください。")
-    if not mn_has_perm(ctx.author, "manage_guild"): return await ctx.send("⚠️ サーバー管理権限が必要です。")
     key, mode, target = f"{ctx.guild.id}:{ctx.author.id}", mode.lower(), target.lower()
+    warn = "" if bot.intents.presences else "\n⚠️ **Presence Intent が無効です。** 開発者ポータル → Bot → Presence Intent をONにして、Botを再起動してください。"
+    if mode in ("on", "off") and not mn_has_perm(ctx.author, "manage_guild"): return await ctx.send("⚠️ サーバー管理権限が必要です。")
     if mode == "on":
         if target not in ("everyone", "here", "none"): return await ctx.send("⚠️ `!onlinenotify on everyone` / `here` / `none` のどれかで指定してください。")
         online_cfg[key] = {"ch": ctx.channel.id, "mention": target, "last": 0.0}
-        warn = "" if bot.intents.presences else "\n⚠️ **Presence Intent が無効です。** 開発者ポータルで Presence Intent をONにして、環境変数 `PRESENCE_INTENT=1` を設定し、Botを再起動してください。"
         return await ctx.send(f"📢 **{cv_name(ctx.author)}** がオンラインになったら、このチャンネルに通知します（メンション: {target}）。{warn}")
     if mode == "off":
-        online_cfg.pop(key, None); return await ctx.send("📢 オンライン通知を **OFF** にしました。")
+        online_cfg[key] = {"off": True}; return await ctx.send("📢 オンライン通知を **OFF** にしました。")
+    c = online_get_cfg(ctx.author)
     if mode == "test":
-        c = online_cfg.get(key)
-        if not c: return await ctx.send("⚠️ まだONにしていません。`!onlinenotify on`")
-        await online_notify_send(ctx.guild, ctx.author, c, test=True); return
-    c = online_cfg.get(key)
-    await ctx.send(f"📢 オンライン通知: **{'ON（#' + str(getattr(ctx.guild.get_channel(c['ch']), 'name', '?')) + ' / ' + c['mention'] + '）' if c else 'OFF'}**\n`!onlinenotify on [everyone|here|none]` / `off` / `test`")
-
-async def online_notify_send(guild, member, c, test=False):
-    ch = guild.get_channel(c["ch"])
-    if ch is None: return
-    ping = {"everyone": "@everyone ", "here": "@here "}.get(c.get("mention"), "")
-    await ch.send(f"{ping}🟢 **{cv_name(member)}** がオンラインになりました！" + ("（テスト）" if test else ""),
-                  allowed_mentions=discord.AllowedMentions(everyone=True, users=False, roles=False))
+        if not c or c.get("off"): return await ctx.send("⚠️ あなたは通知の対象になっていません。`!onlinenotify on`")
+        ch = online_pick_channel(ctx.guild, c)
+        if ch is None: return await ctx.send("⚠️ 通知を送れるチャンネルがありません。")
+        await online_notify_send(ch, ctx.author, c, test=True); return
+    if not c or c.get("off"): return await ctx.send(f"📢 オンライン通知: **OFF**（監視対象: {', '.join(sorted(ONLINE_WATCH_NAMES))}）\n`!onlinenotify on [everyone|here|none]`{warn}")
+    ch = online_pick_channel(ctx.guild, c)
+    await ctx.send(f"📢 オンライン通知: **ON**（#{getattr(ch, 'name', '?')} / {c['mention']}）\n`!onlinenotify on|off|test`{warn}")
 
 @bot.event
 async def on_presence_update(before, after):
     try:
         if after.bot or not getattr(after, "guild", None): return
-        c = online_cfg.get(f"{after.guild.id}:{after.id}")
-        if not c: return
+        c = online_get_cfg(after)
+        if not c or c.get("off"): return
         if before.status != discord.Status.offline or after.status == discord.Status.offline: return   # オフライン→オンラインの瞬間だけ
         now = time.time()
         if now - c.get("last", 0) < ONLINE_COOLDOWN: return
+        ch = online_pick_channel(after.guild, c)
+        if ch is None: return
         c["last"] = now
-        await online_notify_send(after.guild, after, c)
+        await online_notify_send(ch, after, c)
     except Exception as e: print(f"[ONLINE] notify error: {e}")
 
 
