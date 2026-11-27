@@ -3475,13 +3475,16 @@ async def cv_extras(message, raw):
 #    `!onlinenotify on` を打ったチャンネル。未指定ならサーバーのシステムチャンネル→送信できる最初のテキストチャンネル。
 #  ・Discord開発者ポータル → Bot → 「Presence Intent」をONにして再起動すると有効になる（起動時に自動判定。PRESENCE_INTENT=0/1 で強制も可）。
 ONLINE_WATCH_NAMES = {n.strip().lower() for n in (os.environ.get("ONLINE_WATCH") or "yuansan0979").split(",") if n.strip()}
+ONLINE_WATCH_IDS = {1221709328537489422} | {int(x) for x in re.findall(r"\d{15,20}", os.environ.get("ONLINE_WATCH_IDS", ""))}   # ユーザーIDでも監視（名前変更に強い）
+online_state = {"events": 0, "watched_events": 0, "last": "なし", "status": {}, "act": {}}   # 診断用（!onlinenotify debug）
+ONLINE_IDLE_SEC = 1800      # Presence Intentが使えないときの代替: これだけ無発言の後に発言/ボイス参加したら「オンライン」とみなす
 ONLINE_COOLDOWN = 1800      # 同じ人の通知の最短間隔（秒）。オン/オフを繰り返しても連打しない
 online_cfg = {}             # "gid:uid" -> {"ch": チャンネルID|None, "mention": "everyone"|"here"|"none", "last": 時刻, "off": True なら通知しない}   ※バックアップ対象
 
 def online_get_cfg(member):
     key = f"{member.guild.id}:{member.id}"
     c = online_cfg.get(key)
-    if c is None and str(member.name).lower() in ONLINE_WATCH_NAMES:
+    if c is None and (member.id in ONLINE_WATCH_IDS or str(member.name).lower() in ONLINE_WATCH_NAMES):
         c = online_cfg[key] = {"ch": None, "mention": "everyone", "last": 0.0}
     return c
 
@@ -3493,9 +3496,9 @@ def online_pick_channel(guild, c):
     if ok(guild.system_channel): return guild.system_channel
     return next((ch for ch in guild.text_channels if ok(ch)), None)
 
-async def online_notify_send(ch, member, c, test=False):
+async def online_notify_send(ch, member, c, test=False, how=""):
     ping = {"everyone": "@everyone ", "here": "@here "}.get(c.get("mention"), "")
-    await ch.send(f"{ping}🟢 **{cv_name(member)}** がオンラインになりました！" + ("（テスト）" if test else ""),
+    await ch.send(f"{ping}🟢 **{cv_name(member)}** がオンラインになりました！" + how + ("（テスト）" if test else ""),
                   allowed_mentions=discord.AllowedMentions(everyone=True, users=False, roles=False))
 
 @bot.command(name="onlinenotify", aliases=["オンライン通知", "online"])
@@ -3511,6 +3514,17 @@ async def online_notify_cmd(ctx, mode: str = "status", target: str = "everyone")
     if mode == "off":
         online_cfg[key] = {"off": True}; return await ctx.send("📢 オンライン通知を **OFF** にしました。")
     c = online_get_cfg(ctx.author)
+    if mode == "debug":
+        ch = online_pick_channel(ctx.guild, c) if c else None
+        perm = ctx.guild.me.guild_permissions.mention_everyone if hasattr(ctx.guild.me, "guild_permissions") else "?"
+        return await ctx.send("🔧 **オンライン通知 診断**\n"
+            f"・Presence Intent（Bot側で要求中）: **{'ON' if bot.intents.presences else 'OFF ← これがOFFだとオンライン状態を見られません（開発者ポータルでONにして再起動。ONにしたのにOFFと出る場合は、環境変数 PRESENCE_INTENT=1 を設定して再起動）'}**\n"
+            f"・監視対象: ID {sorted(ONLINE_WATCH_IDS)} / 名前 {sorted(ONLINE_WATCH_NAMES)}\n"
+            f"・あなたは対象: **{'はい' if c and not c.get('off') else 'いいえ'}**\n"
+            f"・通知先: **{('#' + ch.name) if ch else 'なし（送信できるチャンネルが無い）'}**\n"
+            f"・Botの「@everyoneにメンション」権限: **{perm}**\n"
+            f"・受信したプレゼンス更新: 合計 {online_state['events']} 件 / 監視対象 {online_state['watched_events']} 件（最後: {online_state['last']}）\n"
+            "※合計が0のまま増えないなら、Presence Intentが届いていません。")
     if mode == "test":
         if not c or c.get("off"): return await ctx.send("⚠️ あなたは通知の対象になっていません。`!onlinenotify on`")
         ch = online_pick_channel(ctx.guild, c)
@@ -3523,17 +3537,48 @@ async def online_notify_cmd(ctx, mode: str = "status", target: str = "everyone")
 @bot.event
 async def on_presence_update(before, after):
     try:
+        online_state["events"] += 1
         if after.bot or not getattr(after, "guild", None): return
         c = online_get_cfg(after)
-        if not c or c.get("off"): return
-        if before.status != discord.Status.offline or after.status == discord.Status.offline: return   # オフライン→オンラインの瞬間だけ
-        now = time.time()
-        if now - c.get("last", 0) < ONLINE_COOLDOWN: return
-        ch = online_pick_channel(after.guild, c)
-        if ch is None: return
-        c["last"] = now
-        await online_notify_send(ch, after, c)
+        if not c: return
+        key = f"{after.guild.id}:{after.id}"
+        prev = online_state["status"].get(key, before.status)      # 自分で覚えていた直前の状態（無ければ before）
+        online_state["status"][key] = after.status
+        online_state["watched_events"] += 1
+        online_state["last"] = f"{datetime.now(JST).strftime('%m/%d %H:%M:%S')} {prev}→{after.status}"
+        print(f"[ONLINE] {after.name}: {before.status}→{after.status} (記録上の直前={prev})")
+        if c.get("off"): return
+        if after.status == discord.Status.offline or (prev != discord.Status.offline and before.status != discord.Status.offline): return   # オフライン→オンラインの瞬間だけ
+        await online_fire(after, c)
     except Exception as e: print(f"[ONLINE] notify error: {e}")
+
+async def online_fire(member, c, how=""):
+    now = time.time()
+    if now - c.get("last", 0) < ONLINE_COOLDOWN: return False
+    ch = online_pick_channel(member.guild, c)
+    if ch is None: print("[ONLINE] 通知先チャンネルがありません（Botに送信権限がありません）"); return False
+    c["last"] = now
+    await online_notify_send(ch, member, c, how=how)
+    return True
+
+# Presence Intentが使えない場合の代替: しばらく無発言だった人が発言/ボイス参加したら「オンライン」とみなす
+async def online_activity(member):
+    try:
+        if bot.intents.presences or member.bot or not getattr(member, "guild", None): return
+        c = online_get_cfg(member)
+        if not c or c.get("off"): return
+        key, now = f"{member.guild.id}:{member.id}", time.time()
+        last = online_state["act"].get(key); online_state["act"][key] = now
+        if last is not None and now - last >= ONLINE_IDLE_SEC: await online_fire(member, c, how="（アクティビティ検知）")
+    except Exception as e: print(f"[ONLINE] activity error: {e}")
+
+@bot.listen("on_message")
+async def online_on_message(message):
+    if message.guild: await online_activity(message.author)
+
+@bot.listen("on_voice_state_update")
+async def online_on_voice(member, before, after):
+    if before.channel is None and after.channel is not None: await online_activity(member)
 
 
 # =====================================================================
