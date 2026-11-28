@@ -3019,7 +3019,10 @@ CV_HELP = ("**🧩 会話エンジン v3 の使い方**\n"
            "・**編集・削除に追従**: 発言を編集すると返信も作り直し、発言を消すと返信も消えます。\n"
            "・**耳が増えた**: 音声メッセージ・動画・PDF・テキスト/コードファイルも読んで返事します。\n"
            "・**記憶**: `!memory`（見る）／`!forget`（消す）／`!convo off`（従来動作に戻す・管理者）\n"
-           "・**追加機能のON/OFF**: `!feature`（リンク先の深読み・自動翻訳・長文要約・画像/リンクへの自動反応 など）")
+           "・**追加機能のON/OFF**: `!feature`（リンク先の深読み・自動翻訳・長文要約・画像/リンクへの自動反応 など）\n"
+           "・**モード/RP**: `!mode`（一覧・切替）／`!rp`（一覧・切替・`mix 名前A 名前B`で2つ混ぜる・`random`）\n"
+           "・**オンライン通知**: `!onlinenotify on|off|test|debug`\n"
+           "・**メニューからも操作できます**: `!menu` →「⚙️ システム」に、ヘルプ・記憶・自発参加・会話機能ON/OFF・オンライン通知・モード＆RP一覧があります")
 
 @bot.command(name="convo", aliases=["会話"])
 async def cv_convo_cmd(ctx, mode: str = "status"):
@@ -3469,72 +3472,90 @@ async def cv_extras(message, raw):
     except Exception as e: print(f"[CV] extras error: {e}")
 
 
-# ---------- オンライン通知（指定した人がオンラインになったら、サーバーの全チャンネルにお知らせ） ----------
-#  ・既定で「yuansan0979」（ID 1221709328537489422）を監視。コマンド操作なしで、オンラインになるたび @everyone 付きで通知する。
-#  ・通知先は既定で『Botが書き込める全テキストチャンネル』。@everyone は最初の1チャンネルだけに付ける（全部に付けると通知が何十回も鳴るため。全部に付けたいなら ONLINE_PING_EACH=1）。
+# ---------- オンライン通知（指定した人がオンラインになったら、サーバーにお知らせ） ----------
+#  ・既定で「yuansan0979」（ID 1221709328537489422）を監視。コマンド操作なしで、オンラインになると @everyone 付きで通知する。
+#  ・Botは「その人が今どの部屋を開いているか」は分からない。そこで『オンラインになってから最初に発言/入力した部屋』に通知する。
+#    ONLINE_WAIT_SEC（既定300秒）以内にどこにも発言/入力しなければ、既定の1部屋（`!onlinenotify on this` で指定した部屋／システムチャンネル／最初の部屋）に通知する。
+#  ・`!onlinenotify on this` を打った部屋に固定する場合は、待たずにその部屋へ即通知する。
 #  ・「オンラインになった」＝ オフライン→オンライン/退席中/取り込み中、または 退席中/取り込み中→オンライン。
 #  ・Discord開発者ポータル → Bot → 「Presence Intent」をONにして再起動すると有効になる（起動時に自動判定。PRESENCE_INTENT=0/1 で強制も可）。
 ONLINE_WATCH_NAMES = {n.strip().lower() for n in (os.environ.get("ONLINE_WATCH") or "yuansan0979").split(",") if n.strip()}
 ONLINE_WATCH_IDS = {1221709328537489422} | {int(x) for x in re.findall(r"\d{15,20}", os.environ.get("ONLINE_WATCH_IDS", ""))}   # ユーザーIDでも監視（名前変更に強い）
-ONLINE_COOLDOWN = int(os.environ.get("ONLINE_COOLDOWN", "600"))   # 同じ人の通知の最短間隔（秒）。退席中⇄オンラインを繰り返しても連打しない
-ONLINE_PING_EACH = os.environ.get("ONLINE_PING_EACH", "") in ("1", "true", "on")   # 全チャンネルすべてに @everyone を付ける
-ONLINE_MAX_CHANNELS = 60
-ONLINE_IDLE_SEC = 1800      # Presence Intentが使えないときの代替: これだけ無発言の後に発言/ボイス参加したら「オンライン」とみなす
+ONLINE_COOLDOWN = int(os.environ.get("ONLINE_COOLDOWN", "600"))     # 同じ人の通知の最短間隔（秒）。退席中⇄オンラインを繰り返しても連打しない
+ONLINE_WAIT_SEC = int(os.environ.get("ONLINE_WAIT_SEC", "300"))     # オンライン検知後、最初に発言/入力する部屋を待つ最大時間（秒）
+ONLINE_IDLE_SEC = 1800      # Presence Intentが使えないときの代替: これだけ無発言の後に発言したら「オンライン」とみなす
 online_state = {"events": 0, "watched_events": 0, "last": "なし", "status": {}, "act": {}, "fire": "まだ通知していません", "skip": "なし"}   # 診断用
-online_cfg = {}             # "gid:uid" -> {"scope": "all"|"this", "ch": チャンネルID|None, "mention": "everyone"|"here"|"none", "last": 時刻, "off": True なら通知しない}   ※バックアップ対象
+online_cfg = {}             # "gid:uid" -> {"scope": "first"|"this", "ch": チャンネルID|None, "mention": "everyone"|"here"|"none", "last": 時刻, "off": True なら通知しない}   ※バックアップ対象
+online_pending = {}         # "gid:uid" -> {"task": 待機タスク, "since": 時刻}   オンライン検知後、最初の部屋を待っている状態
 
 def online_get_cfg(member):
     key = f"{member.guild.id}:{member.id}"
     c = online_cfg.get(key)
     if c is None and (member.id in ONLINE_WATCH_IDS or str(member.name).lower() in ONLINE_WATCH_NAMES):
-        c = online_cfg[key] = {"scope": "all", "ch": None, "mention": "everyone", "last": 0.0}
+        c = online_cfg[key] = {"scope": "first", "ch": None, "mention": "everyone", "last": 0.0}
     return c
 
+def online_can_send(guild, ch): return ch is not None and hasattr(ch, "send") and ch.permissions_for(guild.me).send_messages
+
 def online_pick_channel(guild, c):
-    """1チャンネルだけ選ぶ（scope=this の通知先／全チャンネルのとき最初に@everyoneを付ける先）"""
-    def ok(ch): return ch is not None and hasattr(ch, "send") and ch.permissions_for(guild.me).send_messages
+    """既定の1部屋（`on this` で指定した部屋 → ONLINE_CHANNEL_ID → システムチャンネル → 送れる最初のテキストチャンネル）"""
     for cid in (c.get("ch"), int(os.environ.get("ONLINE_CHANNEL_ID") or 0)):
         ch = guild.get_channel(cid) if cid else None
-        if ok(ch): return ch
-    if ok(guild.system_channel): return guild.system_channel
-    return next((ch for ch in guild.text_channels if ok(ch)), None)
+        if online_can_send(guild, ch): return ch
+    if online_can_send(guild, guild.system_channel): return guild.system_channel
+    return next((ch for ch in guild.text_channels if online_can_send(guild, ch)), None)
 
-def online_targets(guild, c):
-    first = online_pick_channel(guild, c)
-    if first is None: return []
-    if c.get("scope", "all") == "this": return [first]
-    rest = [ch for ch in guild.text_channels if ch is not first and hasattr(ch, "send") and ch.permissions_for(guild.me).send_messages]
-    return ([first] + rest)[:ONLINE_MAX_CHANNELS]
-
-async def online_notify_send(ch, member, c, test=False, how="", ping=True):
-    p = {"everyone": "@everyone ", "here": "@here "}.get(c.get("mention"), "") if ping else ""
+async def online_notify_send(ch, member, c, test=False, how=""):
+    p = {"everyone": "@everyone ", "here": "@here "}.get(c.get("mention"), "")
     await ch.send(f"{p}🟢 **{cv_name(member)}** がオンラインになりました！" + how + ("（テスト）" if test else ""),
                   allowed_mentions=discord.AllowedMentions(everyone=True, users=False, roles=False))
 
-async def online_broadcast(member, c, test=False, how=""):
-    """通知先すべてに送る。(成功数, 対象数, 失敗の説明) を返す"""
-    targets = online_targets(member.guild, c)
-    ok, err = 0, ""
-    for i, ch in enumerate(targets):
-        try:
-            await online_notify_send(ch, member, c, test=test, how=how, ping=(i == 0 or ONLINE_PING_EACH))
-            ok += 1
-        except Exception as e:
-            err = err or f"#{getattr(ch, 'name', '?')}: {type(e).__name__}: {e}"
-        if i + 1 < len(targets): await asyncio.sleep(0.4)       # レート制限よけ
-    return ok, len(targets), err
-
-async def online_fire(member, c, how=""):
-    now = time.time()
-    left = ONLINE_COOLDOWN - (now - c.get("last", 0))
-    if left > 0: online_state["skip"] = f"クールダウン中（あと{int(left)}秒）"; return False
-    ok, n, err = await online_broadcast(member, c, how=how)
-    if n == 0: online_state["fire"] = "失敗: 通知先チャンネルがありません（Botに送信権限がありません）"; print("[ONLINE] " + online_state["fire"]); return False
-    if ok == 0: online_state["fire"] = f"失敗: 全{n}チャンネルで送信エラー（{err}）"; print("[ONLINE] " + online_state["fire"]); return False
-    c["last"] = now
-    online_state["fire"] = f"{datetime.now(JST).strftime('%m/%d %H:%M:%S')} {ok}/{n}チャンネルに送信" + (f"（一部失敗: {err}）" if err else "")
+async def online_deliver(member, c, ch, how=""):
+    """1部屋に通知して記録する"""
+    try: await online_notify_send(ch, member, c, how=how)
+    except Exception as e:
+        online_state["fire"] = f"失敗: #{getattr(ch, 'name', '?')} への送信エラー {type(e).__name__}: {e}"; print("[ONLINE] " + online_state["fire"]); return False
+    c["last"] = time.time()
+    online_state["fire"] = f"{datetime.now(JST).strftime('%m/%d %H:%M:%S')} #{getattr(ch, 'name', '?')} に送信しました{how}"
     print("[ONLINE] " + online_state["fire"])
     return True
+
+async def online_fallback(key, member, c):
+    """一定時間どこにも発言/入力しなかったら、既定の1部屋に通知"""
+    try:
+        await asyncio.sleep(ONLINE_WAIT_SEC)
+        if online_pending.pop(key, None) is None: return
+        ch = online_pick_channel(member.guild, c)
+        if ch is None: online_state["fire"] = "失敗: 通知先チャンネルがありません（Botに送信権限がありません）"; return
+        await online_deliver(member, c, ch, how="")
+    except asyncio.CancelledError: pass
+    except Exception as e: print(f"[ONLINE] fallback error: {e}")
+
+async def online_start(member, c, how=""):
+    """オンラインを検知したときの入口。クールダウン→（固定部屋なら即通知／そうでなければ最初の発言を待つ）"""
+    key, now = f"{member.guild.id}:{member.id}", time.time()
+    left = ONLINE_COOLDOWN - (now - c.get("last", 0))
+    if left > 0: online_state["skip"] = f"クールダウン中（あと{int(left)}秒）"; return False
+    if key in online_pending: online_state["skip"] = "すでに最初の部屋を待っています"; return False
+    if c.get("scope") == "this":
+        ch = online_pick_channel(member.guild, c)
+        if ch is None: online_state["fire"] = "失敗: 通知先チャンネルがありません（Botに送信権限がありません）"; return False
+        return await online_deliver(member, c, ch, how=how)
+    online_pending[key] = {"task": asyncio.create_task(online_fallback(key, member, c)), "since": now}
+    online_state["fire"] = f"{datetime.now(JST).strftime('%m/%d %H:%M:%S')} オンライン検知 → 最初に発言/入力する部屋を待っています（最大{ONLINE_WAIT_SEC}秒）"
+    return True
+
+async def online_activity_seen(member, channel):
+    """待機中の人が、ある部屋で発言/入力した → その部屋に通知"""
+    guild = getattr(member, "guild", None)
+    if guild is None or member.bot: return
+    key = f"{guild.id}:{member.id}"
+    p = online_pending.get(key)
+    if not p or not online_can_send(guild, channel): return
+    online_pending.pop(key, None); p["task"].cancel()
+    c = online_get_cfg(member)
+    if not c or c.get("off"): return
+    await online_deliver(member, c, channel)
 
 @bot.command(name="onlinenotify", aliases=["オンライン通知", "online"])
 async def online_notify_cmd(ctx, mode: str = "status", *opts):
@@ -3545,21 +3566,24 @@ async def online_notify_cmd(ctx, mode: str = "status", *opts):
     if mode == "on":
         mention = next((o for o in opts if o in ("everyone", "here", "none")), "everyone")
         this = any(o in ("this", "ここ") for o in opts)
-        online_cfg[key] = {"scope": "this" if this else "all", "ch": ctx.channel.id if this else None, "mention": mention, "last": 0.0}
-        where = "このチャンネルだけ" if this else "Botが書き込める**全チャンネル**"
-        return await ctx.send(f"📢 **{cv_name(ctx.author)}** がオンラインになったら、{where}に通知します（メンション: {mention}）。{warn}\n"
-                              "`!onlinenotify on this` でこのチャンネルだけ／`!onlinenotify off` で停止／`!onlinenotify test` で試し打ち")
+        online_cfg[key] = {"scope": "this" if this else "first", "ch": ctx.channel.id if this else None, "mention": mention, "last": 0.0}
+        where = "このチャンネルに即通知" if this else "オンラインになってから**最初に発言/入力した部屋**に通知"
+        return await ctx.send(f"📢 **{cv_name(ctx.author)}** がオンラインになったら、{where}します（メンション: {mention}）。{warn}\n"
+                              "`!onlinenotify on this` でこの部屋に固定／`off` で停止／`test` で試し打ち／`debug` で診断")
     if mode == "off":
         online_cfg[key] = {"off": True}; return await ctx.send("📢 オンライン通知を **OFF** にしました。")
     c = online_get_cfg(ctx.author)
+    how = "この部屋に固定（即通知）" if c and c.get("scope") == "this" else f"最初に発言/入力した部屋（{ONLINE_WAIT_SEC}秒以内に無ければ既定の部屋）"
     if mode == "debug":
-        ts = online_targets(ctx.guild, c) if c and not c.get("off") else []
+        ch = online_pick_channel(ctx.guild, c) if c and not c.get("off") else None
         perm = ctx.guild.me.guild_permissions.mention_everyone if hasattr(ctx.guild.me, "guild_permissions") else "?"
         return await ctx.send("🔧 **オンライン通知 診断**\n"
             f"・Presence Intent（Bot側で要求中）: **{'ON' if bot.intents.presences else 'OFF ← これがOFFだとオンライン状態を見られません（開発者ポータルでONにして再起動。ONにしたのにOFFと出る場合は、環境変数 PRESENCE_INTENT=1 を設定して再起動）'}**\n"
             f"・監視対象: ID {sorted(ONLINE_WATCH_IDS)} / 名前 {sorted(ONLINE_WATCH_NAMES)}\n"
             f"・あなたは対象: **{'はい' if c and not c.get('off') else 'いいえ'}**\n"
-            f"・通知先: **{'全チャンネル' if c and c.get('scope', 'all') == 'all' else 'このチャンネルだけ'}（送信できるのは {len(ts)} チャンネル）**\n"
+            f"・通知方式: **{how}**\n"
+            f"・既定の部屋: **{('#' + ch.name) if ch else 'なし（送信できるチャンネルが無い）'}**\n"
+            f"・待機中: **{'はい（最初に発言/入力する部屋を待っています）' if key in online_pending else 'いいえ'}**\n"
             f"・Botの「@everyoneにメンション」権限: **{perm}**\n"
             f"・クールダウン: {ONLINE_COOLDOWN}秒\n"
             f"・最後の通知結果: {online_state['fire']}\n"
@@ -3568,11 +3592,12 @@ async def online_notify_cmd(ctx, mode: str = "status", *opts):
             "※合計が0のまま増えないなら、Presence Intentが届いていません。")
     if mode == "test":
         if not c or c.get("off"): return await ctx.send("⚠️ あなたは通知の対象になっていません。`!onlinenotify on`")
-        ok, n, err = await online_broadcast(ctx.author, c, test=True)
-        if n == 0: return await ctx.send("⚠️ 通知を送れるチャンネルがありません（Botに送信権限がありません）。")
-        return await ctx.send(f"📤 テスト通知を **{ok}/{n} チャンネル**に送りました。" + (f"\n⚠️ 失敗あり: `{err}`" if err else ""))
+        if not online_can_send(ctx.guild, ctx.channel): return await ctx.send("⚠️ この部屋には送信できません。")
+        try: await online_notify_send(ctx.channel, ctx.author, c, test=True)
+        except Exception as e: return await ctx.send(f"⚠️ 送信に失敗しました: `{type(e).__name__}: {e}`")
+        return
     if not c or c.get("off"): return await ctx.send(f"📢 オンライン通知: **OFF**（監視対象: {', '.join(sorted(ONLINE_WATCH_NAMES))}）\n`!onlinenotify on [this] [everyone|here|none]`{warn}")
-    await ctx.send(f"📢 オンライン通知: **ON**（{'全チャンネル' if c.get('scope', 'all') == 'all' else 'このチャンネルだけ'} / {c['mention']}）\n`!onlinenotify on|off|test|debug`{warn}")
+    await ctx.send(f"📢 オンライン通知: **ON**（{how} / {c['mention']}）\n`!onlinenotify on|off|test|debug`{warn}")
 
 def online_came_online(prev, before, after):
     """「オンラインになった」判定: オフライン→(オンライン/退席中/取り込み中)、または 退席中/取り込み中→オンライン"""
@@ -3597,23 +3622,35 @@ async def on_presence_update(before, after):
         if c.get("off"): online_state["skip"] = "通知がOFFにされています"; return
         if not online_came_online(prev, before.status, after.status):
             online_state["skip"] = f"オンライン化ではなかった（{prev}→{after.status}）"; return
-        await online_fire(after, c)
+        await online_start(after, c)
     except Exception as e: print(f"[ONLINE] notify error: {e}")
 
-# Presence Intentが使えない場合の代替: しばらく無発言だった人が発言/ボイス参加したら「オンライン」とみなす
-async def online_activity(member):
+# 最初に発言/入力した部屋を知る（Botは「今開いている部屋」は見えないため）
+@bot.listen("on_typing")
+async def online_on_typing(channel, user, when):
     try:
-        if bot.intents.presences or member.bot or not getattr(member, "guild", None): return
-        c = online_get_cfg(member)
-        if not c or c.get("off"): return
-        key, now = f"{member.guild.id}:{member.id}", time.time()
-        last = online_state["act"].get(key); online_state["act"][key] = now
-        if last is not None and now - last >= ONLINE_IDLE_SEC: await online_fire(member, c, how="（アクティビティ検知）")
-    except Exception as e: print(f"[ONLINE] activity error: {e}")
+        if getattr(channel, "guild", None): await online_activity_seen(user, channel)
+    except Exception as e: print(f"[ONLINE] typing error: {e}")
 
 @bot.listen("on_message")
 async def online_on_message(message):
-    if message.guild: await online_activity(message.author)
+    try:
+        if not message.guild or message.author.bot: return
+        await online_activity_seen(message.author, message.channel)
+        await online_activity(message.author, message.channel)
+    except Exception as e: print(f"[ONLINE] message error: {e}")
+
+# Presence Intentが使えない場合の代替: しばらく無発言だった人が発言したら「オンライン」とみなし、その部屋に通知
+async def online_activity(member, channel=None):
+    if bot.intents.presences or member.bot or not getattr(member, "guild", None): return
+    c = online_get_cfg(member)
+    if not c or c.get("off"): return
+    key, now = f"{member.guild.id}:{member.id}", time.time()
+    last = online_state["act"].get(key); online_state["act"][key] = now
+    if last is None or now - last < ONLINE_IDLE_SEC: return
+    if now - c.get("last", 0) < ONLINE_COOLDOWN: online_state["skip"] = "クールダウン中"; return
+    ch = channel if (channel is not None and online_can_send(member.guild, channel)) else online_pick_channel(member.guild, c)
+    if ch is not None: await online_deliver(member, c, ch, how="（アクティビティ検知）")
 
 @bot.listen("on_voice_state_update")
 async def online_on_voice(member, before, after):
@@ -5788,6 +5825,124 @@ async def mn_h_convo(ctx, v):
 @mn_item("system", "features", "🧩 会話機能 ON/OFF", "リンク先の深読み・自動翻訳・長文要約など、会話まわりの機能を切り替え")
 async def mn_h_features(ctx, v):
     await ctx.say(embed=cv_feat_embed(ctx.cid), view=CvFeatView(ctx.cid), ephemeral=True)
+
+# ---------- メニュー: 会話まわり（!convo help / 記憶 / 自発参加 / オンライン通知 / モード・RP一覧） ----------
+class MnAsCtx:
+    """メニューのボタンから、!コマンドの処理（ctx.send を使う関数）をそのまま呼ぶためのアダプタ。返信は本人だけに見える形で出す"""
+    def __init__(self, i):
+        self.i, self.guild, self.author, self.channel, self.sent = i, i.guild, i.user, i.channel, False
+    async def send(self, content=None, **kw):
+        self.sent = True
+        args = {k: v for k, v in kw.items() if k in ("embed", "view", "file")}
+        return await self.i.followup.send(content=content, ephemeral=True, **args)
+
+def mn_deny_unless_admin(i):
+    return bool(i.guild) and not mn_has_perm(i.user, "manage_guild")
+
+@mn_item("system", "cvhelp", "📖 会話エンジンのヘルプ", "@なしで会話が続く仕組み・リアクション操作・各コマンドの使い方（!convo help と同じ）")
+async def mn_h_cvhelp(ctx, v):
+    await ctx.say(CV_HELP, ephemeral=True)
+
+# ---- 記憶 ----
+def cv_memory_embed(gid, user):
+    r = cv_mem.get(_tkey(gid, user.id))
+    if not r or not r.get("facts"): return discord.Embed(title=f"🧠 {cv_name(user)} について", description="まだ何も覚えていません。", color=discord.Color.teal())
+    emb = discord.Embed(title=f"🧠 {cv_name(user)} について覚えていること", description="\n".join(f"・{f['t']}" for f in r["facts"][-20:]), color=discord.Color.teal())
+    emb.set_footer(text=f"好感度 {int(r.get('aff', 50))} ／ ストレス {int(r.get('stress', 0))} ／ 会話 {r.get('n', 0)}回")
+    return emb
+
+class CvMemoryView(discord.ui.View):
+    def __init__(self, gid, uid):
+        super().__init__(timeout=300); self.gid, self.uid = gid, uid
+    @discord.ui.button(label="🧹 自分の記憶を消す", style=discord.ButtonStyle.danger, row=0)
+    async def forget_me(self, i, b):
+        if i.user.id != self.uid: return await i.response.send_message("⚠️ 開いた本人だけが押せます。", ephemeral=True)
+        await i.response.defer(ephemeral=True)
+        if await mn_confirm(MCtx(i), f"🧹 **{cv_name(i.user)}** についての記憶を全部消します。"):
+            cv_mem.pop(_tkey(self.gid, self.uid), None); await i.followup.send("🧹 消しました。", ephemeral=True)
+    @discord.ui.button(label="🧹 この鯖の全員分を消す（管理者）", style=discord.ButtonStyle.danger, row=1)
+    async def forget_all(self, i, b):
+        if mn_deny_unless_admin(i) or not i.guild: return await i.response.send_message("⚠️ 管理者専用です。", ephemeral=True)
+        await i.response.defer(ephemeral=True)
+        if await mn_confirm(MCtx(i), "🧹 この鯖の**全員分の記憶とあらすじ**を消します。"):
+            for k in [k for k in cv_mem if k.startswith(f"{self.gid}:")]: cv_mem.pop(k, None)
+            cv_summary.pop(str(i.channel.id), None); await i.followup.send("🧹 消しました。", ephemeral=True)
+
+@mn_item("system", "cvmemory", "🧠 記憶を見る／消す", "ポチがあなたについて覚えていること（!memory / !forget と同じ）")
+async def mn_h_cvmemory(ctx, v):
+    await ctx.say(embed=cv_memory_embed(ctx.gid, ctx.user), view=CvMemoryView(ctx.gid, ctx.user.id), ephemeral=True)
+
+# ---- 会話エンジン／自発参加 ----
+def cv_panel_embed(cid):
+    c = cv_conf(cid)
+    lv = {1: "控えめ（1時間に最大4回）", 2: "ふつう（同8回）", 3: "おしゃべり（同14回）"}.get(c.get("lvl", 2))
+    emb = discord.Embed(title="🗣️ 会話エンジン／自発参加（このチャンネル）", color=discord.Color.blurple(),
+        description=f"⚡ 会話エンジン: **{'ON' if CV_ENABLED and c.get('cv', True) else 'OFF（従来動作）'}**\n"
+                    f"🗣️ 自発参加: **{'ON' if c.get('alive') else 'OFF'}**　レベル{c.get('lvl', 2)}: {lv}\n"
+                    f"😀 自動リアクション: **{'ON' if c.get('react', True) else 'OFF'}**\n"
+                    f"場のログ {len(cv_log.get(cid, []))}件 ／ 未要約 {cv_pending.get(cid, 0)}/{CV_DIGEST_EVERY}")
+    emb.set_footer(text="切替には管理権限が必要です。「静かに」「黙れ」と言うと30分おとなしくなります")
+    return emb
+
+class CvPanelView(discord.ui.View):
+    def __init__(self, cid):
+        super().__init__(timeout=600); self.cid = cid; self._build()
+    def _build(self):
+        self.clear_items(); c = cv_conf(self.cid)
+        for label, on, act, row in [("⚡ 会話エンジン", c.get("cv", True), "eng", 0), ("🗣️ 自発参加", c.get("alive"), "alive", 0), (f"🎚️ レベル {c.get('lvl', 2)}（押すと切替）", None, "lvl", 1),
+                                    ("😀 自動リアクション", c.get("react", True), "react", 1), ("🧠 いま要約して記憶に反映", None, "digest", 2)]:
+            b = discord.ui.Button(label=label[:80], row=row, style=(discord.ButtonStyle.success if on else discord.ButtonStyle.secondary) if on is not None else discord.ButtonStyle.primary)
+            b.callback = self._mk(act); self.add_item(b)
+    def _mk(self, act):
+        async def cb(i):
+            if mn_deny_unless_admin(i): return await i.response.send_message("⚠️ 管理者専用です。", ephemeral=True)
+            c = cv_conf(self.cid)
+            if act == "digest":
+                await i.response.defer(ephemeral=True); n = await cv_digest(self.cid, force=True)
+                return await i.followup.send(f"🧠 完了。新しく覚えたこと: **{n}件**", ephemeral=True)
+            if act == "eng": c["cv"] = not c.get("cv", True)
+            elif act == "alive": c["alive"] = not c.get("alive")
+            elif act == "lvl": c["lvl"] = c.get("lvl", 2) % 3 + 1
+            elif act == "react": c["react"] = not c.get("react", True)
+            self._build(); await i.response.edit_message(embed=cv_panel_embed(self.cid), view=self)
+        return cb
+
+@mn_item("system", "cvpanel", "🗣️ 会話エンジン／自発参加の設定", "会話エンジンのON/OFF・自発参加とそのレベル・自動リアクション・記憶の要約（!convo / !alive と同じ）")
+async def mn_h_cvpanel(ctx, v):
+    await ctx.say(embed=cv_panel_embed(ctx.cid), view=CvPanelView(ctx.cid), ephemeral=True)
+
+# ---- オンライン通知 ----
+class OnlineView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=300)
+    async def _run(self, i, *args):
+        await i.response.defer(ephemeral=True)
+        a = MnAsCtx(i); await online_notify_cmd.callback(a, *args)
+        if not a.sent: await i.followup.send("✅ 実行しました。", ephemeral=True)
+    @discord.ui.button(label="🟢 ON（最初に発言した部屋）", style=discord.ButtonStyle.success, row=0)
+    async def b_on(self, i, b): await self._run(i, "on")
+    @discord.ui.button(label="📌 ON（この部屋に固定）", style=discord.ButtonStyle.success, row=0)
+    async def b_this(self, i, b): await self._run(i, "on", "this")
+    @discord.ui.button(label="⚫ OFF", style=discord.ButtonStyle.secondary, row=1)
+    async def b_off(self, i, b): await self._run(i, "off")
+    @discord.ui.button(label="📤 テスト", style=discord.ButtonStyle.primary, row=1)
+    async def b_test(self, i, b): await self._run(i, "test")
+    @discord.ui.button(label="🔧 診断", style=discord.ButtonStyle.primary, row=1)
+    async def b_debug(self, i, b): await self._run(i, "debug")
+
+@mn_item("system", "online", "📢 オンライン通知", "yuansan0979 がオンラインになったらお知らせ。ON/OFF・部屋の固定・テスト・診断（!onlinenotify と同じ）")
+async def mn_h_online(ctx, v):
+    c = online_get_cfg(ctx.user) if ctx.guild else None
+    how = "未対象" if not c or c.get("off") else ("この部屋に固定（即通知）" if c.get("scope") == "this" else f"最初に発言/入力した部屋（{ONLINE_WAIT_SEC}秒以内に無ければ既定の部屋）")
+    await ctx.say(f"📢 **オンライン通知**\n監視対象: ID {sorted(ONLINE_WATCH_IDS)} / 名前 {sorted(ONLINE_WATCH_NAMES)}\nあなたの状態: **{how}**\n"
+                  "ON/OFFの切替にはサーバー管理権限が必要です。", view=OnlineView(), ephemeral=True)
+
+# ---- モード＆RP一覧 ----
+@mn_item("system", "modelist", "🎭 モード＆RP一覧", "ベースモードとRP人格の一覧・説明（!mode / !rp と同じ。切替は「モード＆頭脳設定」か !mode 名前 / !rp 名前）")
+async def mn_h_modelist(ctx, v):
+    a = MnAsCtx(ctx.i)
+    await md_mode_cmd.callback(a, name="")
+    await md_rp_cmd.callback(a)
 
 # ---- 禁忌モードのメニュー項目 ----
 mn_item("system", "taboo", "🚨 禁忌ランキング", "画像のランキングボード（基金つき）")(taboo_h_board)
