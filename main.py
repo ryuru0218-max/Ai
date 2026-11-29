@@ -3022,6 +3022,7 @@ CV_HELP = ("**🧩 会話エンジン v3 の使い方**\n"
            "・**追加機能のON/OFF**: `!feature`（リンク先の深読み・自動翻訳・長文要約・画像/リンクへの自動反応 など）\n"
            "・**モード/RP**: `!mode`（一覧・切替）／`!rp`（一覧・切替・`mix 名前A 名前B`で2つ混ぜる・`random`）\n"
            "・**オンライン通知**: `!onlinenotify on|off|test|debug`\n"
+           "・**作曲**: `!song どんな曲か`（歌詞もスタイルも全部AIが考えて、歌入りの曲を作る）／Botに「〇〇の曲作って」でもOK\n"
            "・**メニューからも操作できます**: `!menu` →「⚙️ システム」に、ヘルプ・記憶・自発参加・会話機能ON/OFF・オンライン通知・モード＆RP一覧があります")
 
 @bot.command(name="convo", aliases=["会話"])
@@ -3080,6 +3081,7 @@ CV_FEATURES = [   # (key, ボタン表示, 既定, 説明)
     ("tldr", "📰 長文を3行要約", False, "長文が投稿されたら、3行の要約を自動で添えます"),
     ("imgauto", "🖼️ 画像に自動反応", False, "呼ばれていなくても、貼られた画像を見て一言コメントします"),
     ("suggest", "💡 次の話題を提案", False, "返答の最後に「次に話せそうなこと」を1行添えます"),
+    ("songnl", "🎵 「曲作って」で作曲", True, "Botに「〇〇の曲作って」と話しかけると、歌詞も全部AIが考えて歌入りの曲を作ります（!song と同じ）"),
 ]
 CV_FEAT_DEFAULT = {k: d for k, _l, d, _x in CV_FEATURES}
 CV_FEAT_LEGACY = {"search": True}      # 会話エンジンOFF（従来動作）のときの値
@@ -6008,6 +6010,187 @@ async def mn_h_linktest(ctx, v):
     if not urls: return await ctx.say("⚠️ URLを入れてください。", ephemeral=True)
     await ctx.say(await lk_report(ctx.cid, urls), ephemeral=True)
 
+# =====================================================================
+# --- 9.8.9 作曲（歌詞も全部おまかせ）---
+#  使い方: `!song 夏の終わりの切ないバラード` ／ メニュー「🎉 遊び → 🎵 曲を作る」／ Botに「〇〇の曲作って」と話しかける
+#  流れ: ① Gemini(無料枠)が 曲名・スタイル・歌詞(見出し付き) を全部考える → ② 作曲エンジンが歌入りの曲(mp3)にする → ③ チャンネルに投稿
+#  エンジン（環境変数 SONG_ENGINE）:
+#    auto / acestep … ACE-Step 1.5 の公式クラウドAPI（無料のAPIキー: https://acemusic.ai/api-key を環境変数 ACEMUSIC_API_KEY に設定）
+#    lyria         … GeminiのLyria 3.5（APIは有料枠のみ・1曲 約$0.08。いまのGeminiキーで課金が有効な場合だけ動く）
+# =====================================================================
+SONG_ENGINE = os.environ.get("SONG_ENGINE", "auto").lower()
+ACEMUSIC_API_KEY = os.environ.get("ACEMUSIC_API_KEY", "").strip()
+ACEMUSIC_URL = os.environ.get("ACEMUSIC_URL", "https://api.acemusic.ai").rstrip("/")
+ACEMUSIC_MODEL = os.environ.get("ACEMUSIC_MODEL", "").strip()
+LYRIA_URL = os.environ.get("LYRIA_URL", "https://generativelanguage.googleapis.com/v1beta/interactions")
+LYRIA_MODEL = os.environ.get("LYRIA_MODEL", "lyria-3.5")
+SONG_LEN_DEFAULT = int(os.environ.get("SONG_LEN", "100"))     # 曲の長さ（秒）
+SONG_LEN_MAX = 180
+SONG_COOLDOWN = int(os.environ.get("SONG_COOLDOWN", "90"))    # 同じ人が続けて作れる間隔（秒）。無料枠を守るため
+SONG_MAX_BYTES = 9_500_000                                    # Discordのアップロード上限(約10MB)に収める
+song_lock = asyncio.Lock()
+song_last = {}                                                # user id -> 最後に作った時刻
+SONG_NL_RX = re.compile(r"作曲して|(?:曲|歌|ソング|BGM|主題歌|テーマソング)[^。！？\n]{0,30}?(?:作って|つくって|作成して|生成して|作れ)")
+SONG_LANGS = [("英語", "en", "英語"), ("english", "en", "英語"), ("韓国語", "ko", "韓国語"), ("中国語", "zh", "中国語")]
+
+def song_engine():
+    """使うエンジン名 or None"""
+    if SONG_ENGINE == "lyria": return "lyria" if API_KEYS else None
+    if SONG_ENGINE in ("auto", "acestep"): return "acestep" if ACEMUSIC_API_KEY else None
+    return None
+
+def song_parse(text):
+    """文章からオプションを取り出す → (依頼文, インスト?, 秒数, 言語コード, 言語名)"""
+    t, inst, dur, lang, lname = text.strip(), False, SONG_LEN_DEFAULT, "ja", "日本語"
+    if re.search(r"インスト|歌なし|歌無し|ボーカルなし|instrumental", t, re.I): inst = True
+    if re.search(r"長め|ロング|フルで|フル尺", t): dur = 150
+    elif re.search(r"短め|ショート|サクッと", t): dur = 60
+    for kw, code, name in SONG_LANGS:
+        if kw in t.lower(): lang, lname = code, name; break
+    return t, inst, max(30, min(SONG_LEN_MAX, dur)), lang, lname
+
+async def song_plan(req, inst, dur, lname):
+    """依頼 → {title, style, lyrics, bpm}。AIが全部考える（失敗したら None）"""
+    lines = max(16, min(40, dur // 3))
+    inst_note = "インストゥルメンタル（歌なし）なので lyrics は空文字にする。" if inst else f"歌詞は{lname}で書く。"
+    prompt = (f"ユーザーの依頼から、オリジナル曲の設計図を作れ。既存の曲の歌詞やメロディ、実在アーティストの声のコピーは作らず、雰囲気だけを参考にしたオリジナルにする。\n"
+              f"依頼: {req[:600]}\n{inst_note}\n"
+              "出力はJSONだけ: {\"title\": \"曲名（短く）\", \"style\": \"英語のスタイルタグ。ジャンル・雰囲気・ボーカルの種類・主な楽器・テンポを150文字以内、カンマ区切り（例: j-pop, emotional ballad, female vocal, piano, strings, 72 bpm）\", "
+              f"\"lyrics\": \"歌詞。[Intro] [Verse 1] [Pre-Chorus] [Chorus] [Verse 2] [Chorus] [Bridge] [Outro] のような見出し行付き。全体で{lines}行前後。1行は短く、自然に歌えるリズムで。サビは印象的な言葉を繰り返す。\", \"bpm\": 数値}}")
+    d = mn_json(await mn_tool_llm("あなたはプロの作詞家・作曲家です。必ず有効なJSONだけを出力します。", prompt, 0.9, True))
+    if not isinstance(d, dict): return None
+    plan = {"title": str(d.get("title") or "")[:40].strip(), "style": str(d.get("style") or "")[:250].strip(),
+            "lyrics": "" if inst else str(d.get("lyrics") or "").strip()[:3000], "bpm": d.get("bpm") if isinstance(d.get("bpm"), (int, float)) else None}
+    if not plan["style"] or (not inst and len(plan["lyrics"]) < 20): return None
+    return plan
+
+async def song_http(url, headers, body, timeout=300):
+    sess = await FastHTTP.session()
+    async with sess.post(url, headers=headers, json=body, timeout=aiohttp.ClientTimeout(total=timeout, connect=10)) as r:
+        txt = await r.text()
+        try: j = json.loads(txt)
+        except Exception: j = {"_raw": txt[:300]}
+        if r.status != 200:
+            err = (j.get("error") or {}) if isinstance(j, dict) else {}
+            msg = err.get("message") if isinstance(err, dict) else str(err)
+            raise RuntimeError(f"HTTP {r.status}: {(msg or j.get('_raw') or txt[:200])}"[:300])
+        return j
+
+def song_b64(data_url_or_b64):
+    s = data_url_or_b64 or ""
+    if s.startswith("data:"): s = s.split(",", 1)[-1]
+    return base64.b64decode(s)
+
+async def song_ace(plan, req, inst, dur, lang):
+    """ACE-Step 1.5 クラウドAPI（OpenRouter互換）。plan が無ければ ACE側のAIに歌詞まで任せる(sample_mode)"""
+    cfg = {"duration": dur, "vocal_language": lang, "instrumental": inst, "format": "mp3"}
+    body = {"messages": [], "stream": False, "audio_config": cfg}
+    if ACEMUSIC_MODEL: body["model"] = ACEMUSIC_MODEL
+    if plan:
+        content = f"<prompt>{plan['style']}</prompt>" + ("" if inst else f"\n<lyrics>{plan['lyrics']}</lyrics>")
+        body["messages"] = [{"role": "user", "content": content}]
+        if plan.get("bpm"): cfg["bpm"] = int(plan["bpm"])
+    else:
+        body["messages"] = [{"role": "user", "content": req[:600]}]; body["sample_mode"] = True
+    j = await song_http(f"{ACEMUSIC_URL}/v1/chat/completions", {"Authorization": f"Bearer {ACEMUSIC_API_KEY}", "Content-Type": "application/json"}, body)
+    msg = ((j.get("choices") or [{}])[0].get("message") or {})
+    audio = msg.get("audio") or []
+    if not audio: raise RuntimeError("音声が返ってきませんでした（混雑か、依頼が弾かれた可能性）")
+    url = (audio[0].get("audio_url") or {}).get("url") if isinstance(audio[0], dict) else None
+    return song_b64(url), (msg.get("content") or "")
+
+async def song_lyria(plan, req, inst, dur, lang):
+    """Gemini Lyria 3.5（Interactions API）。APIは有料枠のみ"""
+    if plan: prompt = f"{plan['style']}. About {dur} seconds. " + ("Instrumental only, no vocals." if inst else f"Sing in {lang}.\n\nLyrics:\n{plan['lyrics']}")
+    else: prompt = f"{req[:600]} (about {dur} seconds)" + (" Instrumental only, no vocals." if inst else "")
+    key = gemini_pool.get_best_key()[1]
+    j = await song_http(LYRIA_URL, {"x-goog-api-key": key, "Content-Type": "application/json"}, {"model": LYRIA_MODEL, "input": prompt})
+    audio, texts = None, []
+    for step in (j.get("steps") or []):
+        if step.get("type") == "model_output":
+            for blk in (step.get("content") or []):
+                if blk.get("type") == "audio" and blk.get("data"): audio = song_b64(blk["data"])
+                elif blk.get("type") == "text" and blk.get("text"): texts.append(blk["text"])
+    if audio is None: raise RuntimeError("音声が返ってきませんでした")
+    return audio, "\n".join(texts)
+
+def song_safe_name(title):
+    t = re.sub(r"[\\/:*?\"<>|\s]+", "_", title or "song").strip("_")[:40]
+    return (t or "song") + ".mp3"
+
+async def song_make(channel, author, text, reply_to=None):
+    """作曲の本体。結果は channel に投稿する。(成功したか, エラー文) を返す"""
+    eng = song_engine()
+    if eng is None:
+        return False, ("🎵 作曲エンジンがまだ設定されていません。\n"
+                       "**無料でやるなら**: https://acemusic.ai/api-key で無料のAPIキーを取り、環境変数 `ACEMUSIC_API_KEY` に設定して再起動してください（ACE-Step 1.5）。\n"
+                       "有料でよければ: `SONG_ENGINE=lyria`（Gemini Lyria 3.5、1曲 約$0.08。Geminiの課金が有効なキーが必要）")
+    now = time.time(); left = SONG_COOLDOWN - (now - song_last.get(author.id, 0))
+    if left > 0: return False, f"🎵 続けて作るのは少し待ってください（あと{int(left)}秒）。"
+    if song_lock.locked(): return False, "🎵 いま別の曲を作っています。終わってからもう一度どうぞ。"
+    req, inst, dur, lang, lname = song_parse(text)
+    if len(req) < 2: return False, "🎵 どんな曲か教えてください。例: `!song 夏の終わりの切ないバラード`"
+    async with song_lock:
+        song_last[author.id] = time.time()
+        prog = await channel.send(f"🎵 **作曲中…**（歌詞を考えて → 演奏と歌を作ります。1〜2分かかることがあります）\n依頼: {req[:120]}")
+        try:
+            plan = await song_plan(req, inst, dur, lname)
+            fn = song_ace if eng == "acestep" else song_lyria
+            audio, meta = await fn(plan, req, inst, dur, lang)
+        except Exception as e:
+            song_last.pop(author.id, None)
+            with contextlib.suppress(Exception): await prog.delete()
+            hint = ""
+            es = str(e)
+            if "401" in es or "403" in es: hint = "\nAPIキーが無効か、権限がありません。" + ("（Lyriaは有料枠のみです）" if eng == "lyria" else "")
+            elif "429" in es: hint = "\n混み合っているか、無料枠の上限です。少し待ってからどうぞ。"
+            return False, f"⚠️ 作曲に失敗しました: `{es[:200]}`{hint}"
+        with contextlib.suppress(Exception): await prog.delete()
+        if len(audio) > SONG_MAX_BYTES: return False, "⚠️ 曲のファイルが大きすぎてDiscordに上げられませんでした。`短め` を付けて試してください。"
+        title = (plan or {}).get("title") or req[:24]
+        lyrics = (plan or {}).get("lyrics") or (meta or "")
+        emb = discord.Embed(title=f"🎵 {title}", color=discord.Color.magenta(), description=f"依頼: {req[:200]}")
+        if plan: emb.add_field(name="スタイル", value=plan["style"][:300], inline=False)
+        if lyrics and not inst: emb.add_field(name="歌詞", value=lyrics[:1000] + ("…" if len(lyrics) > 1000 else ""), inline=False)
+        emb.set_footer(text=f"{'ACE-Step 1.5' if eng == 'acestep' else 'Lyria 3.5'} ／ 作詞: Gemini ／ {cv_name(author)} さんの依頼 ／ AI生成")
+        def mk(): return {"embed": emb, "file": discord.File(io.BytesIO(audio), filename=song_safe_name(title)), "allowed_mentions": discord.AllowedMentions.none()}
+        if reply_to is not None:
+            try: await reply_to.reply(**mk()); return True, ""
+            except Exception: pass
+        await channel.send(**mk())
+        return True, ""
+
+@bot.command(name="song", aliases=["曲", "作曲"])
+async def song_cmd(ctx, *, text: str = ""):
+    if not text.strip():
+        eng = song_engine()
+        return await ctx.send("🎵 **作曲**: `!song どんな曲か` だけで、歌詞もスタイルも全部AIが考えて、歌入りの曲を作ります。\n"
+                              "例: `!song 夏の終わりの切ないJ-POPバラード` ／ `!song インスト 深夜のローファイ` ／ `!song 英語 長め 失恋ロック`\n"
+                              f"エンジン: **{'ACE-Step 1.5（無料）' if eng == 'acestep' else 'Lyria 3.5（有料）' if eng == 'lyria' else '未設定 → ACEMUSIC_API_KEY を設定してください（無料: https://acemusic.ai/api-key）'}**")
+    ok, err = await song_make(ctx.channel, ctx.author, text, reply_to=ctx.message)
+    if not ok: await ctx.send(err)
+
+async def song_nl_hook(message, raw):
+    """Botに「〇〇の曲作って」と話しかけたら作曲する（ONのときだけ）。処理したら True"""
+    try:
+        if message.author.bot or not message.guild or not raw or not SONG_NL_RX.search(raw): return False
+        if not cv_feat(message.channel.id, "songnl"): return False
+        if song_engine() is None:
+            await message.reply("🎵 曲を作りたいけど、作曲エンジンが未設定です。`!song` で設定方法が出ます。", mention_author=False); return True
+        ok, err = await song_make(message.channel, message.author, raw, reply_to=message)
+        if not ok: await message.reply(err, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+        return True
+    except Exception as e:
+        print(f"[SONG] hook error: {type(e).__name__}: {e}"); return False
+
+@mn_item("fun", "song", "🎵 曲を作る", "どんな曲か書くだけ。歌詞もスタイルも全部AIが考えて、歌入りの曲(mp3)を作る（!song と同じ）",
+         [MF("どんな曲？", style="long", ph="例: 夏の終わりの切ないJ-POPバラード、女性ボーカル"), MF("オプション", ph="インスト / 英語 / 長め / 短め（空欄OK）", req=False)])
+async def mn_h_song(ctx, v):
+    text = (v[0] + " " + (v[1] if len(v) > 1 else "")).strip()
+    await ctx.say("🎵 作曲をはじめます。できあがったらこのチャンネルに投稿します。", ephemeral=True)
+    ok, err = await song_make(ctx.channel, ctx.user, text)
+    if not ok: await ctx.say(err, ephemeral=True)
+
 # ---- 禁忌モードのメニュー項目 ----
 mn_item("system", "taboo", "🚨 禁忌ランキング", "画像のランキングボード（基金つき）")(taboo_h_board)
 mn_item("system", "taboo_status", "🌡️ 禁忌ステータス", "警戒レベル・基金・ボスの状況")(taboo_h_status)
@@ -6118,6 +6301,7 @@ async def on_message(message):
 
     if message.author.bot and not is_mentioned: return
 
+    if is_mentioned and await song_nl_hook(message, raw_clean): return          # 「〇〇の曲作って」→ 作曲
     if is_mentioned or is_cloned or is_mimic or (is_auto and not message.author.bot) or cv_auto_trigger(message, raw_clean):
         if not raw_clean and not message.attachments: return
         await cv_submit(message)
