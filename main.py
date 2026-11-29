@@ -3073,7 +3073,7 @@ from urllib.parse import urlparse, urljoin
 
 CV_FEATURES = [   # (key, ボタン表示, 既定, 説明)
     ("link", "🔗 リンク先を深く読む", True, "貼られたURLの中身を読み、ページ内リンクの先も自分で辿って会話します。読んだページはしばらく覚えていて、あとから続きも話せます（OFF＝従来の簡易読み取り）"),
-    ("linkauto", "📎 リンクに自動反応", False, "呼ばれていなくても、貼られたリンクを読んで一言コメントします"),
+    ("linkauto", "📎 リンクに自動反応", True, "呼ばれていなくても、貼られたリンクを読んで一言コメントします（同じチャンネルで20秒に1回まで）"),
     ("search", "🔎 毎ターンWeb検索", True, "発言ごとに簡易Web検索して、返答の参考にします（従来どおり）"),
     ("remember", "📝 「覚えて」で記憶", False, "「〇〇って覚えて」と言うと、その内容を長期記憶に保存します"),
     ("translate", "🌐 外国語を自動翻訳", False, "外国語の長めの発言に、日本語訳を自動で添えます"),
@@ -3173,23 +3173,56 @@ def lk_host_ok_sync(host):
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified: return False
     return True
 
+LK_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+LK_FALLBACK = os.environ.get("LK_FALLBACK", "1").lower() not in ("0", "false", "off")   # 直接読めない/中身が薄いページを、外部の読み取りサービス(r.jina.ai)経由で再取得する
+LK_WHY = {}     # url -> 読めなかった理由（診断用）
+
 async def lk_fetch(url):
-    """(最終URL, Content-Type, bytes) か None。リダイレクトは1回ずつ検査しながら最大5回"""
+    """(最終URL, Content-Type, bytes) か None（理由は LK_WHY）。リダイレクトは1回ずつ検査しながら最大5回"""
     sess, cur = await FastHTTP.session(), url
     for _ in range(5):
         pu = urlparse(cur)
-        if pu.scheme not in ("http", "https") or not pu.hostname or pu.port not in (None, 80, 443, 8080, 8443): return None
-        if not await asyncio.to_thread(lk_host_ok_sync, pu.hostname): return None
-        async with sess.get(cur, allow_redirects=False, headers={"Accept-Language": "ja,en;q=0.8"}, timeout=aiohttp.ClientTimeout(total=12, connect=4)) as r:
+        if pu.scheme not in ("http", "https") or not pu.hostname or pu.port not in (None, 80, 443, 8080, 8443): LK_WHY[url] = "対応していないURL（http/https以外やポート指定）"; return None
+        if not await asyncio.to_thread(lk_host_ok_sync, pu.hostname): LK_WHY[url] = "ドメインを解決できない／内部アドレス宛て"; return None
+        async with sess.get(cur, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=12, connect=4),
+                            headers={"User-Agent": LK_UA, "Accept-Language": "ja,en;q=0.8", "Accept": "text/html,application/xhtml+xml,application/pdf,text/plain;q=0.9,*/*;q=0.5"}) as r:
             if r.status in (301, 302, 303, 307, 308) and r.headers.get("Location"):
                 cur = urljoin(cur, r.headers["Location"]); continue
-            if r.status != 200: return None
+            if r.status != 200: LK_WHY[url] = f"サイトが拒否・エラー（HTTP {r.status}）"; return None
             buf = bytearray()
             async for chunk in r.content.iter_chunked(65536):
                 buf += chunk
                 if len(buf) >= LK_MAX_BYTES: break
             return cur, r.headers.get("Content-Type", "").lower(), bytes(buf)
-    return None
+    LK_WHY[url] = "リダイレクトが多すぎる"; return None
+
+def lk_parse_reader(txt, url):
+    """r.jina.ai の返す Markdown を page 形式にする"""
+    m = re.search(r"^Title:\s*(.+)$", txt, re.M)
+    body = txt.split("Markdown Content:", 1)[-1].strip()
+    if len(body) < 30: return None
+    links, seen = [], set()
+    for t, u in re.findall(r"\[([^\]\n]{2,60})\]\((https?://[^)\s]+)\)", body):
+        if u not in seen and u != url: seen.add(u); links.append((t.strip()[:60], u))
+    return {"url": url, "kind": "Webページ（代替取得）", "title": (m.group(1).strip() if m else "")[:150], "text": body[:30000], "links": links[:40]}
+
+async def lk_reader_fallback(url):
+    if not LK_FALLBACK: return None
+    pu = urlparse(url)
+    if pu.scheme not in ("http", "https") or not pu.hostname or not await asyncio.to_thread(lk_host_ok_sync, pu.hostname): return None
+    try:
+        sess = await FastHTTP.session()
+        async with sess.get("https://r.jina.ai/" + url, headers={"Accept": "text/plain", "User-Agent": LK_UA}, timeout=aiohttp.ClientTimeout(total=25, connect=5)) as r:
+            if r.status != 200: LK_WHY[url] = LK_WHY.get(url, "") + f"／代替取得もHTTP {r.status}"; return None
+            buf = bytearray()
+            async for chunk in r.content.iter_chunked(65536):
+                buf += chunk
+                if len(buf) >= LK_MAX_BYTES: break
+        p = lk_parse_reader(bytes(buf).decode("utf-8", errors="replace"), url)
+        if p is None: LK_WHY[url] = LK_WHY.get(url, "") + "／代替取得でも本文が取れず"
+        return p
+    except Exception as e:
+        LK_WHY[url] = LK_WHY.get(url, "") + f"／代替取得に失敗（{type(e).__name__}）"; return None
 
 def lk_parse_html(data, base):
     soup = BeautifulSoup(data, "html.parser")
@@ -3266,7 +3299,7 @@ async def lk_read(url):
         except Exception as e: print(f"[LINK] X fetch failed: {type(e).__name__}: {e}")
         return None
     got = await lk_fetch(url)
-    if not got: return None
+    if not got: return await lk_reader_fallback(url)
     final, ct, data = got
     base = final.split("?")[0].lower()
     name = final.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
@@ -3280,6 +3313,9 @@ async def lk_read(url):
     head = data[:300].lower()
     if "html" in ct or "xml" in ct or (not ct and (b"<html" in head or b"<!doctype" in head)):
         title, text, links = await asyncio.to_thread(lk_parse_html, data, final)
+        if len(text) < 150:      # JavaScriptで描画するページなど、本文が取れない
+            alt = await lk_reader_fallback(final)
+            if alt and len(alt["text"]) > len(text): return alt
         return {"url": final, "kind": "Webページ", "title": title, "text": text, "links": links}
     if ct.startswith("text/") or "json" in ct:
         m = re.search(r"charset=([\w-]+)", ct)
@@ -3342,7 +3378,7 @@ async def lk_context(cid, raw, ref, lk):
             if isinstance(p, dict):
                 ok = True; lk_remember(cid, p); lk["pages"].append(p)
                 blocks += lk_block(p, lk, per, 20 if len(urls) == 1 else 8)
-            else: blocks += f"\n【読み込めなかったURL】{u}（ログイン必須・ブロック・画像のみ・非公開などの可能性）。読めていないことを正直に伝え、中身を推測で語らないこと。\n"
+            else: blocks += f"\n【読み込めなかったURL】{u}（理由: {LK_WHY.get(u) or 'ログイン必須・ブロック・画像のみ・非公開などの可能性'}）。読めていないことを正直に伝え、中身を推測で語らないこと。\n"
         return (LK_HEAD + blocks + LK_TAIL) if ok else blocks
     pages = lk_recall_pages(cid, raw)
     if not pages: return ""
@@ -5943,6 +5979,34 @@ async def mn_h_modelist(ctx, v):
     a = MnAsCtx(ctx.i)
     await md_mode_cmd.callback(a, name="")
     await md_rp_cmd.callback(a)
+
+# ---------- リンク読み取りの診断（!link URL ／ メニュー） ----------
+async def lk_report(cid, urls):
+    lines = [f"🔗 リンクの深読み: **{'ON' if cv_feat(cid, 'link') else 'OFF'}** ／ リンクに自動反応: **{'ON' if cv_feat(cid, 'linkauto') else 'OFF'}**"
+             + ("" if cv_feat(cid, "link") or not CV_ENABLED else "　※OFFのときは従来の簡易読み取りになります（!feature で切替）")]
+    if get_state(cid).get("base_mode") == "auto_stream": lines.append("⚠️ このチャンネルは**配信コメントモード**です。このモード中はリンクを読みません（モードを変えると読みます）。")
+    for u in urls[:3]:
+        lk_cache.pop(u, None); LK_WHY.pop(u, None)
+        p = await lk_get(u)
+        if p:
+            head = re.sub(r"\s+", " ", p["text"])[:120]
+            lines.append(f"✅ **読めました**: {u[:80]}\n　種類: {p['kind']} ／ タイトル: {(p.get('title') or '(なし)')[:60]}\n　本文: {len(p['text'])}文字 ／ ページ内リンク: {len(p.get('links', []))}件\n　冒頭: {head}")
+        else:
+            lines.append(f"❌ **読めませんでした**: {u[:80]}\n　理由: {LK_WHY.get(u, '不明（タイムアウトなど）')}")
+    return "\n".join(lines)[:1900]
+
+@bot.command(name="link", aliases=["リンク"])
+async def lk_cmd(ctx, *, text: str = ""):
+    urls = lk_urls(text)
+    if not urls: return await ctx.send("使い方: `!link https://...`（読めるか試して、読めない理由も出します）")
+    async with ctx.typing(): msg = await lk_report(ctx.channel.id, urls)
+    await ctx.send(msg)
+
+@mn_item("system", "linktest", "🔗 リンク読み取りテスト", "URLを読めるか試す。読めない理由も表示（!link と同じ）", [MF("URL", ph="https://...")])
+async def mn_h_linktest(ctx, v):
+    urls = lk_urls(v[0] if v else "")
+    if not urls: return await ctx.say("⚠️ URLを入れてください。", ephemeral=True)
+    await ctx.say(await lk_report(ctx.cid, urls), ephemeral=True)
 
 # ---- 禁忌モードのメニュー項目 ----
 mn_item("system", "taboo", "🚨 禁忌ランキング", "画像のランキングボード（基金つき）")(taboo_h_board)
