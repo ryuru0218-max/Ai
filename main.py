@@ -6198,8 +6198,7 @@ async def song_eng_acemusic(song, req, dur, lang, inst):
 def song_hf_sync(song, req, dur, lang, inst):
     """Hugging Face の ACE-Step Space を gradio_client で呼ぶ（キー不要）。公開されているAPIの引数名を調べて、合うものに値を入れる"""
     from gradio_client import Client
-    try: client = Client(HF_SPACE, **({"token": HF_TOKEN} if HF_TOKEN else {}))
-    except TypeError: client = Client(HF_SPACE, **({"hf_token": HF_TOKEN} if HF_TOKEN else {}))
+    client = Client(HF_SPACE, **({"hf_token": HF_TOKEN} if HF_TOKEN else {}))
     api = client.view_api(print_info=False, return_format="dict") or {}
     eps = api.get("named_endpoints") or {}
     def pnames(ep): return " ".join(str(p.get("parameter_name") or p.get("label") or "").lower() for p in ep.get("parameters", []))
@@ -6256,8 +6255,6 @@ async def song_eng_lyria(song, req, dur, lang, inst):
 SONG_ENGINE_FUNCS = {"acemusic": song_eng_acemusic, "hf": song_eng_hf, "lyria": song_eng_lyria}
 
 def song_err_hint(es, eng):
-    if "balance" in es.lower(): return "deAPIの残高が足りません。https://deapi.ai でチャージしてください"
-    if "zerogpu" in es.lower() or "quota" in es.lower(): return "Hugging Faceの無料GPU枠が上限です。時間がたつと回復します（HF_TOKEN を設定すると枠が増えます）"
     if "401" in es or "403" in es: return "APIキーが無効か、権限がありません" + ("（Lyriaは有料枠のみです）" if eng == "lyria" else "")
     if "429" in es: return "混み合っているか、無料枠の上限です"
     if "504" in es or "502" in es or "503" in es: return "サーバーが混雑・停止中です"
@@ -6459,6 +6456,16 @@ async def on_message(message):
         if "下の人におしっこかけちゃお" in raw_clean: return await message.channel.send("上の人のおしっこ飲むズラ")
         if "上の人のおしっこ飲むズラ" in raw_clean: return await message.channel.send("下の人におしっこかけちゃお")
 
+    # --- 「寿命で死ね」と言われたら「お前も寿命で死ね」→ 天寿を全うしたニュース速報 ---
+    if not message.author.bot and "寿命で死ね" in raw_clean:
+        await message.channel.send("お前も寿命で死ね")
+        return await message.channel.send(
+            "📺【ニュース速報】天寿を全うされる\n\n"
+            f"ここで臨時ニュースをお伝えします。\n\n**{message.author.display_name}** さんが、たった今、天寿を全うされたとの情報が入りました。\n\n"
+            "関係者によりますと、最期は家族に見守られ、**とても安らかな表情だった**ということです。\n\n"
+            "近所の人は「大往生でした」「寿命ばかりは誰にも止められない」とコメントしています。\n\n"
+            "―― ポチ報道局 訃報担当")
+
     await bot.process_commands(message)
     if (await bot.get_context(message)).valid: return
 
@@ -6487,53 +6494,5 @@ async def on_message(message):
     else:
         await cv_ambient(message, raw_clean)
         await cv_extras(message, raw_clean)
-# --- deAPI (ACE-Step 1.5) 連携追記 ---
-DEAPI_KEY = os.environ.get("DEAPI_KEY", "").strip()
-
-async def song_eng_deapi(song, req, dur, lang, inst):
-    if not DEAPI_KEY: raise RuntimeError("DEAPI_KEY が未設定です")
-    headers = {"Authorization": f"Bearer {DEAPI_KEY}", "Content-Type": "application/json", "Accept": "application/json"}
-    prompt = (song or {}).get("style") or req[:1500]
-    lyrics = "[Instrumental]" if inst else ((song or {}).get("lyrics") or req[:3000])
-    payload = {
-        "model": "AceStep_1_5_XL_Turbo_INT8",
-        "caption": prompt,
-        "lyrics": lyrics,
-        "duration": int(dur),
-        "format": "mp3",
-        "bpm": int((song or {}).get("bpm") or 120),
-        "guidance_scale": 1,
-        "inference_steps": 8,
-        "seed": -1
-    }
-    sess = await FastHTTP.session()
-    async with sess.post("https://api.deapi.ai/api/v2/audio/music", headers=headers, json=payload, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=60)) as r:
-        txt = await r.text()
-        if r.status != 200:
-            raise RuntimeError(f"HTTP {r.status}: {txt[:200]}")
-        j = json.loads(txt)
-    req_id = (j.get("data") or {}).get("request_id") or j.get("request_id")
-    if not req_id: raise RuntimeError(f"request_id取得失敗: {str(j)[:150]}")
-    for _ in range(90):
-        await asyncio.sleep(3)
-        async with sess.get(f"https://api.deapi.ai/api/v2/jobs/{req_id}", headers=headers, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=15)) as r:
-            st = await r.json(content_type=None)
-        d = st.get("data") or st
-        status = str(d.get("status") or "").lower()
-        if status == "done":
-            res_url = d.get("result_url") or (d.get("result") or {}).get("url")
-            if not res_url: raise RuntimeError("音声URLが見つかりません")
-            audio = await FastHTTP.get_bytes(res_url, timeout_sec=60.0)
-            if not audio: raise RuntimeError("音声ダウンロード失敗")
-            return audio, "mp3", ""
-        if status in ("error", "failed"):
-            raise RuntimeError(str(d.get("error") or d.get("message") or "生成エラー")[:150])
-    raise RuntimeError("生成タイムアウト")
-
-SONG_ENGINE_NAMES["deapi"] = "ACE-Step 1.5 (deAPI)"
-SONG_ENGINE_FUNCS["deapi"] = song_eng_deapi
-_orig_song_chain = song_chain
-def song_chain():
-    return (["deapi"] if DEAPI_KEY else []) + _orig_song_chain()
 
 bot.run(os.environ.get("DISCORD_TOKEN") or os.environ.get("DISCORD_BOT_TOKEN"), reconnect=True)
