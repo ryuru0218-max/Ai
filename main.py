@@ -6198,7 +6198,8 @@ async def song_eng_acemusic(song, req, dur, lang, inst):
 def song_hf_sync(song, req, dur, lang, inst):
     """Hugging Face の ACE-Step Space を gradio_client で呼ぶ（キー不要）。公開されているAPIの引数名を調べて、合うものに値を入れる"""
     from gradio_client import Client
-    client = Client(HF_SPACE, **({"hf_token": HF_TOKEN} if HF_TOKEN else {}))
+    try: client = Client(HF_SPACE, **({"token": HF_TOKEN} if HF_TOKEN else {}))
+    except TypeError: client = Client(HF_SPACE, **({"hf_token": HF_TOKEN} if HF_TOKEN else {}))
     api = client.view_api(print_info=False, return_format="dict") or {}
     eps = api.get("named_endpoints") or {}
     def pnames(ep): return " ".join(str(p.get("parameter_name") or p.get("label") or "").lower() for p in ep.get("parameters", []))
@@ -6255,6 +6256,8 @@ async def song_eng_lyria(song, req, dur, lang, inst):
 SONG_ENGINE_FUNCS = {"acemusic": song_eng_acemusic, "hf": song_eng_hf, "lyria": song_eng_lyria}
 
 def song_err_hint(es, eng):
+    if "balance" in es.lower(): return "deAPIの残高が足りません。https://deapi.ai でチャージしてください"
+    if "zerogpu" in es.lower() or "quota" in es.lower(): return "Hugging Faceの無料GPU枠が上限です。時間がたつと回復します（HF_TOKEN を設定すると枠が増えます）"
     if "401" in es or "403" in es: return "APIキーが無効か、権限がありません" + ("（Lyriaは有料枠のみです）" if eng == "lyria" else "")
     if "429" in es: return "混み合っているか、無料枠の上限です"
     if "504" in es or "502" in es or "503" in es: return "サーバーが混雑・停止中です"
@@ -6494,12 +6497,12 @@ async def song_eng_deapi(song, req, dur, lang, inst):
     lyrics = "[Instrumental]" if inst else ((song or {}).get("lyrics") or req[:3000])
     payload = {
         "model": "AceStep_1_5_XL_Turbo_INT8",
-        "prompt": prompt,
+        "caption": prompt,
         "lyrics": lyrics,
         "duration": int(dur),
         "format": "mp3",
         "bpm": int((song or {}).get("bpm") or 120),
-        "guidance_scale": 7.5,
+        "guidance_scale": 1,
         "inference_steps": 8,
         "seed": -1
     }
@@ -6513,7 +6516,7 @@ async def song_eng_deapi(song, req, dur, lang, inst):
     if not req_id: raise RuntimeError(f"request_id取得失敗: {str(j)[:150]}")
     for _ in range(90):
         await asyncio.sleep(3)
-        async with sess.get(f"https://deapi.ai{req_id}", headers=headers, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=15)) as r:
+        async with sess.get(f"https://api.deapi.ai/api/v2/jobs/{req_id}", headers=headers, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=15)) as r:
             st = await r.json(content_type=None)
         d = st.get("data") or st
         status = str(d.get("status") or "").lower()
