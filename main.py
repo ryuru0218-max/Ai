@@ -6503,13 +6503,17 @@ async def song_eng_deapi(song, req, dur, lang, inst):
         "inference_steps": 8,
         "seed": -1
     }
-    j = await song_http("https://deapi.ai", headers, payload, timeout=60)
+    sess = await FastHTTP.session()
+    async with sess.post("https://api.deapi.ai/api/v2/audio/music", headers=headers, json=payload, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=60)) as r:
+        txt = await r.text()
+        if r.status != 200:
+            raise RuntimeError(f"HTTP {r.status}: {txt[:200]}")
+        j = json.loads(txt)
     req_id = (j.get("data") or {}).get("request_id") or j.get("request_id")
     if not req_id: raise RuntimeError(f"request_id取得失敗: {str(j)[:150]}")
-    sess = await FastHTTP.session()
     for _ in range(90):
         await asyncio.sleep(3)
-        async with sess.get(f"https://deapi.ai{req_id}", headers=headers, timeout=aiohttp.ClientTimeout(total=15)) as r:
+        async with sess.get(f"https://deapi.ai{req_id}", headers=headers, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=15)) as r:
             st = await r.json(content_type=None)
         d = st.get("data") or st
         status = str(d.get("status") or "").lower()
