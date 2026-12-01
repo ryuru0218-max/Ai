@@ -6489,7 +6489,7 @@ DEAPI_KEY = os.environ.get("DEAPI_KEY", "").strip()
 
 async def song_eng_deapi(song, req, dur, lang, inst):
     if not DEAPI_KEY: raise RuntimeError("DEAPI_KEY が未設定です")
-    headers = {"Authorization": f"Bearer {DEAPI_KEY}", "Content-Type": "application/json"}
+    headers = {"Authorization": f"Bearer {DEAPI_KEY}", "Content-Type": "application/json", "Accept": "application/json"}
     prompt = (song or {}).get("style") or req[:1500]
     lyrics = "[Instrumental]" if inst else ((song or {}).get("lyrics") or req[:3000])
     payload = {
