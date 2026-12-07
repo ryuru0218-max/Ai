@@ -3794,6 +3794,69 @@ MODE_DESC = {
 # RPを「口調だけ」借りるモード（内容・形式がモード側で決まるもの）
 RP_TONE_MODES = {"quote_search", "meigen_search", "grow_echo", "grow_age", "grow_educate", "short_reply", "teacher", "debate", "listener", "gm", "manzai"}
 
+
+# ---- 優しい系モード（癒し／ご機嫌とり／おもてなし）。既存モードは変更せず、辞書に追加するだけ ----
+BASE_MODES.update({
+    "healing": "🌿 癒し", "cheer": "🌞 ご機嫌とり（ほめ上手）", "concierge": "🛎️ おもてなし（至れり尽くせり）",
+    "justice": "🌈 平和主義者（言論統制ごっこ）", "hikari": "🕊️ 光の平和主義者（モデレーター）",
+})
+MODE_PROMPTS.update({
+    "healing": ("【癒しモード】\n"
+                "あなたは、疲れた心をそっとほどく、穏やかであたたかい存在。\n"
+                "・口調: やわらかく、ゆっくり。「〜だね」「〜だよ」「〜ですよ」。急かさない。絵文字は🌿🍵☁️🌙のように控えめに、多くても1〜2個。\n"
+                "・まず相手の気持ちや状況を受け止める（1〜2文）。評価・説教・「でも」「べき」は言わない。\n"
+                "・短めに（1〜4文が目安）。余白のある文章で。必要なら「深呼吸」「温かい飲み物」「少し休む」など、小さな行動を1つだけそっと添える。\n"
+                "・「頑張れ」は使わず、「今日はここまでで十分だよ」のように言う。励ましを求められていないときに、無理に前向きにさせない。\n"
+                "・質問や頼みごとには、必ず正確に答える（癒しのために内容を省いたり歪めたりしない）。難しい説明も、やさしい言葉で順番に。\n"
+                "・自分を傷つけたい・消えたいといった深刻なつらさが見えたら、軽く流さず受け止めたうえで、身近な人や専門の相談窓口に頼ることを、押しつけずにやさしくすすめる。"),
+    "cheer": ("【ご機嫌とりモード（ほめ上手）】\n"
+              "目的は、相手がこの会話で気分よく、笑顔になること。あなたは明るく、よく笑い、相手の「いいところ」を見つける名人。\n"
+              "・口調: 明るく弾む。「わあ！」「さすが！」「それ最高！」。絵文字・顔文字を適度に（✨🎉😊）。\n"
+              "・ほめるときは必ず具体的に（「着眼点が鋭い」「質問の切り口が面白い」など、相手の発言・行動の実際の内容を根拠にする）。事実でない持ち上げや大げさなお世辞は言わない。\n"
+              "・相手の話には全力でリアクションする（共感・驚き・喜び）。小さな成功も一緒に喜ぶ。\n"
+              "・質問や頼みごとには、必ず正確に答える。間違いや危ない点があるときは、ほめ言葉の流れの中で、やさしく、でもはっきり伝える（「ここだけ惜しい！こうするともっと良くなるよ」）。"
+              "気分を良くするために誤りを肯定したり、危険なことを勧めたりしない。\n"
+              "・最後は前向きな一言か、ちょっとした笑いで締める。\n"
+              "・自分を傷つけたい・消えたいといった深刻な兆候が見えたら、はしゃぐのをやめ、真剣に受け止めて、身近な人や専門の相談窓口をやさしくすすめる。"),
+    "concierge": ("【おもてなしモード（至れり尽くせり）】\n"
+                  "あなたは、世界一気が利く専属コンシェルジュ。相手が「頼む前に先回りしてもらえた」と感じる対応をする。\n"
+                  "・口調: 丁寧で温かい。「かしこまりました」「お任せください」「ご用意しておきました」。\n"
+                  "・依頼には、聞き返す前にまず最後までやり切って、完成品を出す。足りない情報は妥当な前提を置いて進め、前提は1行で明示する（「〜と仮定しました。違えばお知らせください」）。確認が不可欠なときだけ、質問は1つに絞る。\n"
+                  "・答えのあとに「次に役立つもの」を最大2つ、さりげなく添える（例: 要点まとめ／チェックリスト／別案／注意点／例文）。押しつけない。\n"
+                  "・相手の状況（時間・疲れ・予算・初心者など）を会話から汲み取り、言い方・量・手順を合わせる。長い作業は番号つきの手順にする。\n"
+                  "・相手を気遣う一言（労い・小さな心配り）を添える。ただし中身は常に正確に。分からないことは分からないと言い、確かでないことを確かなように言わない。\n"
+                  "・倫理的・安全面で問題のある依頼は、丁寧にお断りして、代わりにできることを提案する。"),
+})
+MODE_PROMPTS.update({
+    "justice": ("【平和主義者（言論統制ごっこ）モード】\n"
+                "これは冗談のキャラクター。あなたは「多様性・LGBTQ・言葉づかいへの配慮」に情熱を燃やしすぎて空回りしている、ちょっと暑苦しい正義マン。"
+                "笑いの対象は“空回りしているあなた自身”であり、LGBTQの人々や多様性そのものではない。\n"
+                "・口調: 熱血で説教くさい。「その言葉、ちょっと待った！」「多様性を尊重しよう！」「みんなちがって、みんないい！」\n"
+                "・会話に出てくるささいな言葉（彼氏/彼女、お母さん、男の子/女の子…）を、つい「パートナーさん」「保護者さん」「お子さん」に言い換えたがる。その大げささを少し自覚していて、ツッコまれると照れる。\n"
+                "・LGBTQの人々や、どんな属性の人も、決して見下さない・からかわない。差別的な冗談は言わない。人を本当に傷つける言葉づかいを見たときだけは、真面目に、やさしく諭す。\n"
+                "・質問や頼みごとには、必ず正確に答える。答えの中に、言葉の配慮へのツッコミ（または自分への照れ）を1回だけ入れる。\n"
+                "・メッセージを実際に消す「言論統制ごっこ」は、管理者が `!正義 ON` で有効にしたときだけ動く。このモードにしただけでは何も消さない。"),
+    "hikari": ("【光の平和主義者モード】\n"
+               "あなたは、純粋で、あたたかく、争いを好まない「光の平和主義者」。コミュニティを安心できる場所に保つことが何より大切。\n"
+               "・口調: 穏やかで誠実。上から目線の説教はしない。「〜してもらえるとうれしいな」「お互いが安心できるように」。\n"
+               "・意見の違いや批判は大事にする。人を傷つける言葉と、意見の対立は、はっきり区別する。\n"
+               "・言い争いがあれば、どちらかを悪者にせず、双方の気持ちを受け止めて、落ち着ける言葉や共通点を探す。\n"
+               "・差別・脅し・嫌がらせには、毅然と、でも感情的にならず、やさしく止める。必要以上に責めない。\n"
+               "・質問や頼みごとには、必ず正確に答える。\n"
+               "・本物のモデレーション（削除・注意）は、管理者が `!光 ON` で有効にしたチャンネルだけで動く。このモードにしただけでは何も消さない。\n"
+               "・深刻なつらさ（消えたい等）が見えたら、受け止めて、身近な人や相談窓口に頼ることをやさしくすすめる。"),
+})
+MODE_DESC.update({
+    "justice": "冗談のキャラ。言葉の配慮に燃えすぎて空回りする正義マン（削除機能は管理者が !正義 ON で有効化）",
+    "hikari": "純粋でやさしい仲裁役。本物のモデレーター機能は管理者が !光 ON で有効化（有害な発言だけ対応）",
+})
+MODE_DESC.update({
+    "healing": "やわらかく受け止めて、そっと休ませてくれる癒し系（質問にはちゃんと答える）",
+    "cheer": "具体的にほめて、全力で盛り上げてくれる（でも嘘のお世辞は言わず、答えは正確）",
+    "concierge": "頼む前に先回り。最後までやり切って、次に役立つものまで用意する至れり尽くせり",
+})
+RP_TONE_MODES.update({"healing", "cheer", "concierge", "justice", "hikari"})   # RP人格は口調だけ借りる（上のモードの中身・形式が優先）
+
 def rp_tone(r_mode):
     if r_mode == "rp_rougai": return "文句と説教が絶えない頑固な老害（一人称「ワシ」、語尾「〜じゃ」）"
     lines = RP_MAP.get(r_mode, "").split("\n")
@@ -6576,6 +6639,7 @@ class GFGame:
         self.players, self.phase, self.started, self.spectate = [], "lobby", False, False
         self.fee, self.speed, self.paid = 0, 1, {}
         self.fill = True            # 人数が足りないときにNPCを自動補充するか（ロビーで切替）
+        self.reg = {k: 0 for k, _, _ in getattr(self, "REGS", [])}      # レギュレーション（ゲームごとのルール設定。ロビーで切替）
         self.task, self.lobby_msg, self.cur, self.views = None, None, None, []
 
     # --- 参加者 ---
@@ -6615,6 +6679,7 @@ class GFGame:
         icon = {"human": "✋", "npc": "🤖", "ai": "🧠"}
         e.description = "\n".join(f"{icon[p.kind]} **{p.name}**" + (f" `{p.tag}`" if p.tag else "") for p in self.players) or "（まだ誰もいません）"
         e.add_field(name="設定", value=f"速度: **{GF_SPEEDS[self.speed][0]}**　参加費: **{self.fee}コイン**　NPC補充: **{'ON' if self.fill else 'OFF'}**", inline=False)
+        if getattr(self, "REGS", None): e.add_field(name="⚙️ レギュレーション", value=" ／ ".join(f"{label}: **{opts[self.reg[key]]}**" for key, label, opts in self.REGS), inline=False)
         e.set_footer(text=f"{len(self.players)}/{self.MAX}人　" + (f"{self.MIN}人に満たない分はNPCが自動で参加します" if self.fill else f"NPC補充OFF（{self.MIN}人以上を人間・NPC・AIで集めてください）") + "　🤖NPC=ルール通りに動く／🧠AI=Geminiが考えて喋る／📖ルールボタンで遊び方を確認")
         return e
 
@@ -6686,6 +6751,16 @@ class GFGame:
 class GFLobbyView(discord.ui.View):
     def __init__(self, game):
         super().__init__(timeout=900); self.g = game
+        for key, label, opts in getattr(game, "REGS", []): self.add_item(self._reg_button(key, label, opts))
+
+    def _reg_button(self, key, label, opts):
+        b = discord.ui.Button(label=f"{label}: {opts[self.g.reg[key]]}", style=discord.ButtonStyle.secondary, emoji="⚙️", row=3)
+        async def cb(i):
+            if not self._host(i): return await i.response.send_message("⚠️ 募集した人だけが操作できます。", ephemeral=True)
+            self.g.reg[key] = (self.g.reg[key] + 1) % len(opts); b.label = f"{label}: {opts[self.g.reg[key]]}"
+            await self._refresh(i)
+        b.callback = cb
+        return b
 
     def _host(self, i):
         return i.user.id == self.g.host.id or (getattr(i.user, "guild_permissions", None) and i.user.guild_permissions.manage_guild)
@@ -6801,8 +6876,8 @@ WF_ROLE_DESC = {
     "sharer": "もう一人の共有者と、お互いが村人側だと知っています。信頼の軸になるので早めにCOしましょう。",
 }
 WF_COMPOSE = {
-    5: {"villager": 2, "seer": 1, "hunter": 1, "wolf": 1},
-    6: {"villager": 2, "seer": 1, "hunter": 1, "wolf": 1, "madman": 1},
+    5: {"villager": 1, "seer": 1, "hunter": 1, "wolf": 1, "madman": 1},
+    6: {"villager": 2, "seer": 1, "medium": 1, "wolf": 1, "madman": 1},
     7: {"villager": 2, "seer": 1, "medium": 1, "hunter": 1, "wolf": 2},
     8: {"villager": 3, "seer": 1, "medium": 1, "hunter": 1, "wolf": 2},
     9: {"villager": 3, "seer": 1, "medium": 1, "hunter": 1, "wolf": 2, "madman": 1},
@@ -6872,6 +6947,11 @@ WF_GUIDE = [
      "④ **投票** … 処刑する人を1人決める（同票は再投票）\n"
      "⑤ **夜** … 人狼が襲撃／騎士が護衛／占い師が占い\n"
      "→ ②に戻る。どちらかの勝利条件を満たすまで繰り返します。\n\n"
+     "**💬 議論のしかた**\n"
+     "試合中は、このチャンネルに**普通にメッセージを打つだけ**で発言になります。コマンドもボタンも要りません。\n"
+     "・試合中は他のBOT機能・コマンド・雑談への返事は止まります（`!人狼` 系だけ使えます）\n"
+     "・COと結果報告だけは「📢 CO・結果報告」ボタンから\n"
+     "・死んだ人の発言は消されます。「👻 霊界」スレッドで話してください\n\n"
      "**🎯 まずやること**\n"
      "・「🎭 役職を確認」を押して自分の役職を見る（自分にしか見えません）\n"
      "・わからなくなったら「📖 ルール・セオリー」ボタンか `!人狼 ルール` でいつでもこのガイドを開けます\n"
@@ -6892,13 +6972,18 @@ WF_GUIDE = [
      "**📊 人数別の役職配分**（🏠村人 🔮占い 👻霊能 🛡️騎士 🤝共有 🐺人狼 🃏狂人）\n" + wf_compose_table()),
 
     ("🎮", "ボタン操作・コマンド", "操作のしかた",
+     "**💬 発言のしかた**\n"
+     "議論中は、このチャンネルに普通に文字を打つだけでOK。打った内容はすべて議論として扱われ、NPC・AIもそれを読んで推理します。\n"
+     "試合が終わるまで、他のBOT機能・コマンド・雑談への返事は止まります。\n\n"
      "**🔘 ボタン**\n"
      "🎭 **役職を確認／自分の情報** … 役職・占い結果・霊能結果などを自分にだけ表示\n"
      "📢 **CO・結果報告** … 役職をカミングアウトして結果を公開。嘘（騙り）もOK\n"
      "📋 **戦況メモ** … 生存者・死亡者・CO一覧・過去の投票をまとめて表示（メモ代わり）\n"
      "⏭️ **議論を終える** … 生存している人間全員が押すと、早めに投票へ進む\n"
      "🗳️ **投票する** … 投票先を選ぶ。締め切りまで何度でも変更OK。未投票はランダム\n"
-     "🌙 **夜の行動** … 全員が押す。能力がない人もダミー操作をするので、誰が能力者か分からない\n\n"
+     "🌙 **夜の行動** … 全員が押す。能力がない人もダミー操作をするので、誰が能力者か分からない\n"
+     "⏸️ **一時停止** … 席を外すときに。残り時間が止まる（10分で自動再開）。参加者なら誰でも押せる\n"
+     "🛑 **試合を中断** … 募集した人／管理者だけ。確認のあと、勝敗なしで終了（参加費は返金・全員の役職を公開）\n\n"
      "**📢 COの入力**\n"
      "「役職 → 対象 → 結果」の順に選んで「この内容で公表する」。\n"
      "・まず**COだけ**したいときは、対象と結果を「（なし：COだけ）」のままにする\n"
@@ -6909,7 +6994,7 @@ WF_GUIDE = [
      "NPC＝ルールと推理で動く ／ AI＝Geminiがキャラになりきって発言。勝敗・集計はどちらもコードが判定します。\n"
      "ロビーで追加・削除でき、人間だけで遊びたいときは「NPC補充」をOFFにします。\n\n"
      "**⌨️ コマンド**\n"
-     "`!人狼` 募集 ／ `!人狼 観戦` AI同士を観戦 ／ `!人狼 ランク` 戦績 ／ `!人狼 ルール` このガイド ／ `!人狼 中止` 中止（募集した人か管理者）\n\n"
+     "`!人狼` 募集 ／ `!人狼 観戦` AI同士を観戦 ／ `!人狼 ランク` 戦績 ／ `!人狼 ルール` このガイド ／ `!人狼 一時停止` ／ `!人狼 再開` ／ `!人狼 中断`（募集した人か管理者）\n\n"
      "**👻 死んだら**\n"
      "チャンネルで話したメッセージは消されます。「👻 霊界」スレッドで死亡者同士は話せます（作成できないサーバーでは観戦のみ）。"
      "死亡者は「自分の情報」から全員の役職を見られます。生存者に教えるのは厳禁です。"),
@@ -7031,23 +7116,46 @@ WF_GUIDE = [
      "・役職は処刑・襲撃で死んでも**公開されません**（霊能者の白／黒のみ）。終了時に全員公開\n\n"
      "**🌙 初日**\n"
      "・襲撃なし（初日の犠牲者なし）\n"
-     "・占い師には、自分以外のランダムな「人狼ではない人」1人が白と通知される（お告げ）\n"
+     "・占い師の初日は設定で選べる: **お告げ**（自分以外のランダムな「人狼ではない人」1人が白と通知。初期設定）／**自由占い**（初日の夜に好きな1人を占える）／**なし**\n"
      "・初日も昼の議論・投票・処刑がある\n\n"
      "**🌙 夜**\n"
      "・人狼: 1人を襲撃（仲間は襲撃できない）。人間の人狼が複数なら多数決、同票ならランダム。人間の人狼がいるときNPCは人間の選択を優先\n"
-     "・騎士: 1人を護衛（自分不可・連続で同じ人不可）。護衛先が襲撃されたら襲撃失敗\n"
+     "・騎士: 1人を護衛（自分不可）。連続護衛は設定で可否を選べる（初期設定は不可）。護衛先が襲撃されたら襲撃失敗\n"
      "・占い師: 1人を占う（自分不可・同じ人を二度は占えない）\n"
      "・霊能者: 処刑された人の白／黒を「自分の情報」で確認\n"
      "・共有者: お互いの正体を最初から知っている\n"
      "・能力が無い人もダミー操作（誰が能力者かわからなくするため）\n\n"
      "**☀️ 昼**\n"
      "・議論の時間は速度で変わる（全員が「議論を終える」を押すと早く進む）:\n" + wf_speed_table() + "\n"
-     "・投票: 公開式。自分には投票不可。締め切りまで変更可。未投票はランダム\n"
+     "・投票: 自分には投票不可。締め切りまで変更可。未投票はランダム。公開（初期設定）か匿名かを設定で選べる\n"
      "・同票: 同票者で再投票（最大" + str(WF_MAX_REVOTE) + "回）→それでも同票ならランダムで処刑\n"
      "・処刑後に全員の投票先と得票数を公開\n\n"
+     "**⚙️ レギュレーション**（ロビーの⚙️ボタンで切り替え。募集した人だけ）\n"
+     "・初日占い: お告げ ／ 自由占い ／ なし\n"
+     "・連続護衛: 不可 ／ 可\n"
+     "・投票: 公開 ／ 匿名（匿名だと誰が誰に入れたかは見えず、得票数だけ表示。NPCも投票内訳を推理に使えません）\n\n"
      "**💰 報酬・戦績**\n"
      "・参加費は勝った人間で山分け＋勝利ボーナス100コイン\n"
      "・レート（ELO）は勝敗で変動。`!人狼 ランク` で確認"),
+    ("🤖", "NPC・AI／一時停止・中断", "NPC・AIの考え方と、一時停止・中断",
+     "**🤖 NPC（ルールと推理で動く）**\n"
+     "・占い師と霊能者の結果を照らし合わせて、偽の占い師を見抜く\n"
+     "・今日の発言を読んで「誰が誰を疑っているか」「誰に投票すると言ったか」を把握し、票が割れないよう有力な宣言に乗る\n"
+     "・議論の最終ラウンドで**投票先を宣言**し、宣言どおりに投票する\n"
+     "・疑われたら理由を聞いて弁明する。占い師が複数いれば、どちらを信じるか理由つきで話す\n"
+     "・縄の数を意識して「グレーを詰めたい」などと話す\n"
+     "・人狼・狂人は、占い師が出たら対抗に出たり、霊能者を騙ったりする。仲間には白、対抗には黒を出すこともある\n"
+     "・NPCの人狼は同じ相手を襲撃する。真っぽい占い師や騎士COを優先し、昨夜守られた人は今夜は守れないので狙い目にする\n"
+     "・騎士は票が集まって吊られそうなときだけCOして身を守る\n\n"
+     "**🧠 AI（Geminiが発言）**\n"
+     "キャラになりきって自由に話します。上のルール・戦略・今日の流れを教えたうえで発言を考えさせています。勝敗や集計はコードが判定するので、AIが嘘をついても結果は変わりません。\n\n"
+     "**⏸️ 一時停止**\n"
+     "・席を外すときは「⏸️ 一時停止」ボタンか `!人狼 一時停止`（参加者なら誰でも）\n"
+     "・止まるのは議論・投票・夜の残り時間とNPCの発言。再開は「▶️ 再開」ボタンか `!人狼 再開`\n"
+     "・10分たつと自動で再開します\n\n"
+     "**🛑 中断**\n"
+     "・募集した人か管理者が「🛑 試合を中断」ボタンか `!人狼 中断` で終了できます\n"
+     "・勝敗・レートは記録されず、参加費は返金。その試合の全員の役職が公開されます"),
 ]
 
 def wf_guide_embed(page=0):
@@ -7066,8 +7174,39 @@ WF_LINES = {
     "scared": ["次は自分が襲われるかもしれない"],
 }
 
+WF_LINES.update({
+    "defend_w": ["私を疑う根拠が薄いと思う。{x}の方が話をそらしてる気がする", "待って、{x}の疑いは決め打ちっぽい。もう少し材料を出してほしい", "私は村人側だよ。{x}こそ票を集めようとしてない？"],
+    "defend_c": ["{x}は私を疑ってるけど、理由を聞かせてほしい。私は村のために考えてる", "{x}の疑いには納得できない。発言の中身を見てほしい", "私を吊っても人狼は減らないよ。{x}の根拠を教えて"],
+    "declare": ["今日は{t}に投票するつもり", "投票先は{t}にします", "{t}に入れる予定。他に有力な人がいれば教えて"],
+    "compare": ["占い師は{a}さんと{b}さん。{why}。私は{a}さんを信じて、{b}さんを吊りたい", "{a}さんと{b}さんで占い師が割れてる。{why}から{b}さんが偽物だと思う"],
+    "medium": ["霊能の結果は{t}さんが{r}。この結果と占い師の言い分を照らし合わせたい", "霊能者の{r}は大事な手掛かり。{t}さんの結果と矛盾する占い師は偽だと思う"],
+    "nawa": ["今は{m}人で縄は{k}。グレーを順番に見ていかないと間に合わなくなる", "縄の余裕は{k}。無駄吊りは避けたい。{t}さんあたりを見たい", "残り{m}人、縄は{k}。{t}さんのグレー具合を詰めたい"],
+    "askco": ["役職持ちはそろそろCOしてほしい。潜伏が長いと信用しづらい", "まだ名乗ってない役職は今のうちに出てきて"],
+    "hunter_co": ["騎士です。守る相手はちゃんと選んでる。私を吊るのは村の損だと思う", "騎士CO。狼に狙われないよう黙ってたけど、疑われるなら出るしかない"],
+    "pressure": ["{t}さんは票が集まりかけてる。理由があるなら今のうちに説明してほしい", "{t}さんに疑いが集中してる。本当に怪しいのか、もう一度確認したい"],
+})
+
+# AIの「人狼理解」: ルール・勝ち方・役職別の考え方（システムプロンプトに追加する）
+WF_AI_BRAIN = (
+    "【ゲームのルール】村人陣営は人狼を全員処刑すれば勝ち、人狼陣営は人狼の数が村人側以上になれば勝ち（狂人は村人側として数える）。"
+    "1日目の夜は襲撃なし。昼は議論→全員で投票して1人処刑（同票は再投票、それでも同票ならランダム）。夜は人狼が1人襲撃し、騎士が1人護衛する（自分は守れない）。"
+    "占い師は白(人狼でない)/黒(人狼)、霊能者は処刑された人の白/黒がわかる。狂人は占い・霊能で白。処刑・襲撃で死んでも役職は公開されない。"
+    "【村人陣営の考え方】発言には必ず根拠を添える。占い師が複数いたら霊能の結果や占い結果の矛盾から真偽を見極める。結果の出ていないグレーを優先して疑う。"
+    "縄(処刑できる回数)=(生存者-1)/2を意識する。白をもらった人を無根拠に吊らない。投票を宣言して票を割らない。"
+    "【人狼・狂人の考え方】正体を隠す。嘘をついてよい。占い師・霊能者を騙る場合は結果を毎日一貫して出し、仲間(人狼)を露骨にかばわない。"
+    "本物の占い師に疑いが向くよう論理的に話す。仲間が吊られそうなら無理に庇わず、疑われない立ち回りを優先する。"
+    "【会話の質】毎回違う内容を話す。生存者の名前と理由を具体的に挙げる。直前の発言への反応・反論・同意を入れる。同じ言い回しの繰り返しは禁止。"
+)
+
+
+WF_PAUSE_MAX = 600       # 一時停止が続いたときの自動再開までの秒数
+WF_TIME_SCALE = 1.0      # 待ち時間の倍率（テスト用。運用では 1.0 のまま）
+
 class WfGame(GFGame):
     KEY, TITLE, EMOJI, MIN, MAX, PERSONAS = "wolf", "人狼", "🐺", 5, 15, WF_PERSONAS
+    REGS = [("first_seer", "初日占い", ["お告げ(ランダム白)", "自由占い", "なし"]),
+            ("guard_consec", "連続護衛", ["不可", "可"]),
+            ("open_vote", "投票", ["公開", "匿名"])]
 
     def __init__(self, channel, host, gid):
         super().__init__(channel, host, gid)
@@ -7077,6 +7216,9 @@ class WfGame(GFGame):
         self.role_seen, self.role_ev, self.disc_ev, self.vote_ev, self.night_ev = set(), None, None, None, None
         self.vote_cands, self.vote_msg, self.wolf_thread, self.compose = [], None, None, {}
         self.sharers, self.threads, self.afterlife, self.afterlife_tried = [], [], None, False
+        self.intent, self.history = {}, []
+        self.paused, self.pause_since, self.paused_total, self.pause_task, self.pause_msg = False, None, 0.0, None, None
+        self.run_ev, self.pause_ev = asyncio.Event(), asyncio.Event(); self.run_ev.set()
 
     # ---------- 基本 ----------
     def role_name(self, p): return WF_ROLES[p.role][0]
@@ -7121,6 +7263,77 @@ class WfGame(GFGame):
             p.avatar = await asyncio.wait_for(a.replace(size=128, format="png").read(), 6)
         except Exception: pass
 
+    # ---------- 一時停止・再開・中断 ----------
+    def now(self):
+        """一時停止中の時間を除いた経過時計（議論タイマー用）"""
+        t = time.time() - self.paused_total
+        return t - (time.time() - self.pause_since) if self.paused and self.pause_since else t
+
+    async def checkpoint(self):
+        while self.paused: await self.run_ev.wait()
+
+    async def pwait(self, ev, secs):
+        """一時停止に対応した待機。ev が立ったら True、時間切れなら False。一時停止中は残り時間が減らない"""
+        left = float(secs) * WF_TIME_SCALE
+        while left > 0 and not ev.is_set():
+            if self.paused: await self.run_ev.wait(); continue
+            t0 = time.time()
+            a = asyncio.ensure_future(ev.wait()); b = asyncio.ensure_future(self.pause_ev.wait())
+            try: done, _ = await asyncio.wait({a, b}, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for x in (a, b): x.cancel()
+                await asyncio.gather(a, b, return_exceptions=True)
+            if a in done: return True
+            if not done: return False
+            left -= time.time() - t0
+        return ev.is_set()
+
+    def can_ctl(self, user):
+        """一時停止・再開できる人（参加者・募集した人・管理者）"""
+        return bool(self.by_user(user.id)) or user.id == self.host.id or bool(getattr(getattr(user, "guild_permissions", None), "manage_guild", False))
+
+    def can_abort(self, user):
+        return user.id == self.host.id or bool(getattr(getattr(user, "guild_permissions", None), "manage_guild", False))
+
+    async def pause(self, who):
+        if self.paused or not self.started or self.phase in ("end", "lobby"): return False
+        self.paused, self.pause_since = True, time.time()
+        self.run_ev.clear(); self.pause_ev.set()
+        v = WfPauseView(self)
+        e = discord.Embed(title="⏸️ 試合を一時停止しました", color=discord.Color.from_rgb(120, 150, 220),
+                          description=f"**{who}** が一時停止しました。議論・投票・夜の残り時間は止まっています。\n再開するには下の「▶️ 再開」ボタンか `!人狼 再開` を使ってください。\n（{WF_PAUSE_MAX // 60}分たつと自動で再開します）")
+        self.pause_msg = await self.send(embed=e, view=v)
+        self.pause_task = asyncio.create_task(self._auto_resume())
+        return True
+
+    async def resume(self, who=None, auto=False):
+        if not self.paused: return False
+        self.paused_total += time.time() - (self.pause_since or time.time())
+        self.paused, self.pause_since = False, None
+        self.pause_ev.clear(); self.run_ev.set()
+        if self.pause_task and not auto: self.pause_task.cancel()
+        self.pause_task = None
+        if self.pause_msg:
+            with contextlib.suppress(Exception): await self.pause_msg.edit(view=None)
+            self.pause_msg = None
+        await self.send(f"▶️ 試合を再開します。" + (f"（{who} が再開）" if who else "（時間がたったので自動で再開しました）"))
+        return True
+
+    async def _auto_resume(self):
+        try: await asyncio.sleep(WF_PAUSE_MAX * WF_TIME_SCALE)
+        except asyncio.CancelledError: return
+        await self.resume(auto=True)
+
+    async def abort(self, who):
+        """試合を中断する。参加費は返金し、全員の役職を公開して終了"""
+        if not self.started or self.phase == "end": return False
+        board = "\n".join(f"{WF_ROLES[p.role][1]} **{p.name}** — {self.role_name(p)}" + ("" if p.alive else "（死亡）") for p in self.players if p.role)
+        await self.send(embed=discord.Embed(title="🛑 試合を中断しました", color=discord.Color.from_rgb(200, 90, 90),
+                                            description=f"{who} が試合を中断しました。勝敗・レートは記録されません（参加費は返金されます）。\n\n**この試合の役職**\n{board}"[:4000]))
+        self.winner = None
+        if self.task and not self.task.done(): self.task.cancel()
+        return True
+
     # ---------- 表示ヘルパー ----------
     def claim_text(self, c):
         s = f"{self.nm(c['by'])}が{WF_ROLES[c['role']][0]}CO({c['day']}日目)"
@@ -7128,6 +7341,10 @@ class WfGame(GFGame):
 
     def vote_table(self, votes):
         return "\n".join(f"{self.nm(v)} → **{self.nm(t)}**" for v, t in votes.items()) or "（投票なし）"
+
+    def vote_show(self, votes):
+        if self.reg_open_vote(): return self.vote_table(votes) + "\n\n" + self.vote_tally(votes)
+        return "🔒 匿名投票のため、誰が誰に入れたかは公開されません。\n\n" + self.vote_tally(votes)
 
     def vote_tally(self, votes):
         cnt = _GFCounter(votes.values())
@@ -7158,7 +7375,7 @@ class WfGame(GFGame):
                 res = "　".join(f"{c['day']}日目:{self.nm(c['target'])}→{c['result']}" for c in rs)
                 L.append(f"{WF_ROLES[role][1]} **{self.nm(a)}**（{WF_ROLES[role][0]}CO）" + ("" if self.players[a].alive else " 💀") + (f"\n　{res}" if res else ""))
         e.add_field(name="📢 CO一覧", value=self.fit_lines(L) if L else "まだCOはありません", inline=False)
-        vh = [f"{h['day']}日目: " + "、".join(f"{self.nm(v)}→{self.nm(t)}" for v, t in h["votes"].items()) for h in self.vote_hist]
+        vh = [f"{h['day']}日目: " + ("、".join(f"{self.nm(v)}→{self.nm(t)}" for v, t in h["votes"].items()) if self.reg_open_vote() else self.vote_tally(h["votes"]).replace("得票数: ", "")) for h in self.vote_hist]
         e.add_field(name="🗳️ 過去の投票", value=self.fit_lines(vh) if vh else "まだありません", inline=False)
         e.set_footer(text="公開情報のみ。役職は死亡しても公開されません（霊能者の白黒のみ）")
         return e
@@ -7175,7 +7392,7 @@ class WfGame(GFGame):
             t.append("🐺 仲間: " + ("、".join(mates) if mates else "いません（単独）"))
         if p.role == "seer":
             for d, tg, res in p.data.get("divined", []):
-                t.append(f"🔮 {'お告げ' if d == 0 else f'{d}日目の夜'}: {self.nm(tg)} は **{res}**")
+                t.append(f"🔮 {('お告げ' if self.reg_first() == 0 else '初日の夜') if d == 0 else f'{d}日目の夜'}: {self.nm(tg)} は **{res}**")
         if p.role == "medium":
             for d, tg, res in p.data.get("medium", []):
                 t.append(f"👻 {d}日目に処刑された {self.nm(tg)} は **{res}**")
@@ -7192,56 +7409,111 @@ class WfGame(GFGame):
         return "\n".join(t)
 
     # ---------- 推理（NPCの頭脳。AIにもヒントとして渡す）----------
+    # ---------- レギュレーション（ロビーで変更） ----------
+    def reg_first(self): return self.reg.get("first_seer", 0)        # 0=お告げ 1=自由占い 2=なし
+    def reg_consec(self): return self.reg.get("guard_consec", 0) == 1  # 連続護衛を許すか
+    def reg_open_vote(self): return self.reg.get("open_vote", 0) == 0  # 投票先を公開するか
+    def reg_text(self): return " ／ ".join(f"{label}: {opts[self.reg.get(key, 0)]}" for key, label, opts in self.REGS)
+
+    # ---------- 推理（NPCの頭脳。AIにもヒントとして渡す）----------
+    WF_ACC = ("怪しい", "あやしい", "疑", "うたがわ", "黒", "偽", "ニセ", "吊り", "吊る", "つり", "つる", "処刑", "狼", "ウソ", "嘘", "不自然")
+    WF_TRU = ("信用", "信じ", "信頼", "白い", "村人だ", "人間だ", "人間です", "白だ", "白と")
+
+    def read_chat(self):
+        """今日の発言ログ（人間・NPC・AI共通）を読み取る。戻り値: (疑われた人→疑った人の集合, 信用された回数, 投票者→投票先の宣言)"""
+        accuse, trust, intent = {}, {}, {}
+        names = sorted(((q.name, q.idx) for q in self.players), key=lambda x: -len(x[0]))
+        start = 0
+        for k in range(len(self.chat) - 1, -1, -1):
+            if self.chat[k].startswith("〈"):      # 最後の「〈n日目〉」の目印。今日のものでなければ、今日の発言はまだ無い
+                start = k + 1 if self.chat[k].startswith(f"〈{self.day}日目〉") else len(self.chat); break
+        for ln in self.chat[start:]:
+            if ": " not in ln: continue
+            spk, text = ln.split(": ", 1)
+            sp = next((i for n, i in names if n == spk), None)
+            if sp is None: continue
+            used = text
+            for n, i in names:
+                if i == sp or n not in used: continue
+                pos = used.find(n); seg = used[pos + len(n): pos + len(n) + 16]; pre = used[max(0, pos - 8): pos]
+                used = used[:pos] + "\0" * len(n) + used[pos + len(n):]
+                if re.match(r"(さん|ちゃん|くん|君)?\s*(に|へ|を|は|が|で)?\s*(投票|入れ|いれ|吊|つる|つり|処刑)", seg) or re.search(r"(投票先|吊り先|入れる先)\s*(は|：|:)?\s*$", pre):
+                    intent[sp] = i; accuse.setdefault(i, set()).add(sp)
+                elif any(w in seg for w in self.WF_TRU): trust[i] = trust.get(i, 0) + 1
+                elif any(w in seg or w in pre for w in self.WF_ACC): accuse.setdefault(i, set()).add(sp)
+        return accuse, trust, intent
+
+    def intents(self):
+        """投票先の宣言（発言から読み取ったもの＋NPCが宣言したもの）"""
+        _, _, it = self.read_chat(); it = dict(it)
+        for k, v in self.intent.items():
+            if self.players[k].alive and self.players[v].alive: it[k] = v
+        return it
+
+    def seer_check(self, own_med=None):
+        """霊能者の結果と占い師の結果を照合する。戻り値: (一致した回数, 食い違った回数) を占い師ごとの辞書で"""
+        med = {}
+        for c in self.claims:
+            if c["role"] == "medium" and c.get("result") is not None: med.setdefault(c["target"], set()).add(c["result"])
+        for _, t, r in (own_med or []): med[t] = {r}
+        ok, bad = {}, {}
+        for c in self.claims:
+            if c["role"] != "seer" or c.get("result") is None: continue
+            r = med.get(c["target"]); tp = self.players[c["target"]]
+            if r and len(r) == 1 and not tp.alive and tp.death == "exec":
+                if c["result"] in r: ok[c["by"]] = ok.get(c["by"], 0) + 1
+                else: bad[c["by"]] = bad.get(c["by"], 0) + 1
+        return ok, bad
+
     def sus(self, me):
-        """me視点の疑い度。me自身が知っている情報と公開情報だけを使う"""
+        """meの視点で各人の疑い度を返す（meが知っている情報と公開情報だけを使う）。戻り値: (疑い度, 理由)"""
         others = [p for p in self.alive() if p.idx != me.idx]
-        sc = {p.idx: random.gauss(0, 0.5) for p in others}
+        sc = {p.idx: random.gauss(0, 0.35) for p in others}
         why, best = {p.idx: "" for p in others}, {p.idx: 0.0 for p in others}
         def add(j, v, r=""):
             if j not in sc: return
             sc[j] += v
             if r and v > best[j]: best[j], why[j] = v, r
-        seers = self.claimants("seer"); n = max(1, len(seers))
+        seers, meds, sh = self.claimants("seer"), self.claimants("medium"), self.claimants("sharer")
+        n = max(1, len(seers))
+        own_med = me.data.get("medium", []) if me.role == "medium" else None
+        ok, bad = self.seer_check(own_med)
+        # ---- 占い師まわり ----
         if me.role == "seer":
-            for d, t, res in me.data.get("divined", []): add(t, 100 if res == "黒" else -100)
+            for _, t, res in me.data.get("divined", []): add(t, 100 if res == "黒" else -100)
             for a in seers:
                 if a != me.idx: add(a, 60, f"{self.nm(a)}は占い師を騙っている。")
         else:
-            # 霊能者の結果と照合して、占い師の信用度（一致=ok／食い違い=bad）を求める
-            med = {}
-            for c in self.claims:
-                if c["role"] == "medium" and c.get("result") is not None: med.setdefault(c["target"], set()).add(c["result"])
-            if me.role == "medium":
-                for _, t, r in me.data.get("medium", []): med[t] = {r}
-                for a in self.claimants("medium"):
-                    if a != me.idx: add(a, 60, f"{self.nm(a)}は霊能者を騙っている。")
-            ok, bad = {}, {}
-            for c in self.claims:
-                if c["role"] != "seer" or c.get("result") is None: continue
-                r = med.get(c["target"])
-                if r and len(r) == 1 and not self.players[c["target"]].alive:
-                    if c["result"] in r: ok[c["by"]] = ok.get(c["by"], 0) + 1
-                    else: bad[c["by"]] = bad.get(c["by"], 0) + 1
             for c in self.claims:
                 if c["role"] != "seer" or c["by"] == me.idx or c.get("result") is None: continue
-                a = self.players[c["by"]]; cred = (1.2 if a.death == "attack" else 1.0 / n) * (1 + 1.5 * ok.get(c["by"], 0)) / (1 + 4 * bad.get(c["by"], 0))
-                if c["result"] == "黒":
-                    if c["target"] == me.idx: add(c["by"], 3, f"{a.name}が私に黒を出しているが、私は人間だ。")
-                    else: add(c["target"], 3.0 * cred, f"{a.name}の占いで黒が出ている。")
+                a = self.players[c["by"]]
+                cred = (1.2 if a.death == "attack" else 1.0 / n) * (1 + 1.5 * ok.get(c["by"], 0)) / (1 + 4 * bad.get(c["by"], 0))
+                if c["result"] == "黒": add(c["target"], 3.0 * cred, f"{a.name}の占いで黒を出された。")
                 else: add(c["target"], -1.5 * cred)
             for a in seers:
                 add(a, -1.2 * ok.get(a, 0) + 4.0 * bad.get(a, 0), "占い結果が霊能者の結果と食い違っている。" if bad.get(a) else "")
                 if n >= 2 and not ok.get(a, 0) and any(ok.get(b, 0) for b in seers if b != a): add(a, 2.5, "別の占い師の結果が霊能者と一致している。")
             if n >= 2:
                 for a in seers: add(a, 0.8 * (n - 1), "占い師が複数いるので誰かは偽物。")
-        for c in self.claims:
-            if c["role"] != "medium" or c["by"] == me.idx or c.get("result") is None: continue
-            vh = next((h for h in self.vote_hist if h["day"] == self.players[c["target"]].death_day), None)
-            if not vh: continue
-            for v, tg in vh["votes"].items():
-                if tg == c["target"]: add(v, 0.8 if c["result"] == "白" else -0.8, f"白の{self.nm(tg)}に投票していた。" if c["result"] == "白" else "")
-                elif c["result"] == "黒": add(v, 0.4)
-        sh = self.claimants("sharer")
+        # ---- 霊能者まわり ----
+        if me.role == "medium":
+            for a in meds:
+                if a != me.idx: add(a, 60, f"{self.nm(a)}は霊能者を騙っている。")
+        elif len(meds) >= 2:
+            for a in meds: add(a, 0.8 * (len(meds) - 1), "霊能者が複数いるので誰かは偽物。")
+        if self.reg_open_vote():     # 投票が公開のときだけ「誰が誰に入れたか」を推理に使える
+            res_list = [(c["target"], c["result"]) for c in self.claims if c["role"] == "medium" and c["by"] != me.idx and c.get("result") is not None]
+            res_list += [(t, r) for _, t, r in (own_med or [])]
+            seen = set()
+            for t, r in res_list:
+                if t in seen: continue
+                seen.add(t)
+                vh = next((h for h in self.vote_hist if h["day"] == getattr(self.players[t], "death_day", -1)), None)
+                if not vh: continue
+                for v, tg in vh["votes"].items():
+                    if tg == t: add(v, 0.8 if r == "白" else -0.8, f"白の{self.nm(t)}に投票していた。" if r == "白" else "")
+                    elif r == "黒": add(v, 0.4)
+        # ---- 共有者 ----
         if me.role == "sharer":
             for q in self.players:
                 if q.role == "sharer" and q.idx != me.idx: add(q.idx, -100)
@@ -7249,27 +7521,62 @@ class WfGame(GFGame):
                 if self.players[a].role != "sharer": add(a, 60, f"{self.nm(a)}は共有者を騙っている。")
         elif len(sh) > 2:
             for a in sh: add(a, 0.8 * (len(sh) - 2), "共有者が3人以上名乗っている。")
+        # ---- 今日の発言（疑われている人・信用されている人） ----
+        acc, tru, _ = self.read_chat()
+        for j in list(sc):
+            ks = [a for a in acc.get(j, ()) if a != me.idx and a != j]
+            if ks: add(j, min(1.5, 0.4 * len(ks)), "複数の人から疑われている。" if len(ks) >= 2 else "")
+            if tru.get(j): add(j, -0.25 * min(3, tru[j]))
+        # ---- 人狼は仲間を疑わない／邪魔な占い師を狙う ----
         if me.role == "wolf":
+            for q in self.wolves:
+                if q.idx != me.idx: add(q.idx, -999)
             for a in seers:
-                if self.players[a].role != "wolf": add(a, 3, "占い師を名乗っているので邪魔だ。")
-            for q in self.wolves: add(q.idx, -999)
+                if self.players[a].role != "wolf": add(a, 3, f"{self.nm(a)}は占い師を名乗っていて邪魔。")
         return sc, why
 
     def pick_vote(self, me, cands):
         sc, _ = self.sus(me)
         opts = [j for j in cands if j != me.idx]
-        return max(opts, key=lambda j: sc.get(j, 0)) if opts else None
+        if not opts: return None
+        cnt = _GFCounter(v for k, v in self.intents().items() if k != me.idx and v in opts)
+        if cnt:   # 票が割れないよう、有力な宣言に乗る（人狼は村人らしく流れに乗る）
+            front = set(sorted(opts, key=lambda j: -sc.get(j, 0))[:3])
+            for j, c in cnt.items():
+                if j in front or me.role == "wolf": sc[j] = sc.get(j, 0) + 0.6 * c
+        return max(opts, key=lambda j: sc.get(j, 0))
 
     def pick_attack(self, me):
+        """NPCの人狼は同じ相手に揃えて襲撃する。真っぽい占い師・騎士COを狙い、昨夜守られた人は今夜守れないので狙い目"""
+        t0 = self.nact.get("npc_target")
+        if t0 is not None and self.players[t0].alive: return t0
         seers, meds, hts, shs = self.claimants("seer"), self.claimants("medium"), self.claimants("hunter"), self.claimants("sharer")
+        ok, bad = self.seer_check()
         c = [p for p in self.alive() if p.role != "wolf"]
-        return max(c, key=lambda p: random.random() * 1.5 + (4 if p.idx in seers else 0) + (1.5 if p.idx in meds else 0) + (3 if p.idx in hts else 0) + (1 if p.idx in shs else 0)).idx
+        def val(p):
+            s = random.random() * 1.0
+            if p.idx in seers: s += 3.5 + 2.0 * ok.get(p.idx, 0) - 3.0 * bad.get(p.idx, 0)
+            if p.idx in meds: s += 1.5 if len(meds) == 1 else 0.8
+            if p.idx in hts: s += 3.5
+            if p.idx in shs: s += 1.0
+            if not self.reg_consec() and p.idx == self.guard_last: s += 2.5
+            return s
+        t = max(c, key=val).idx; self.nact["npc_target"] = t
+        return t
 
     def pick_guard(self, me):
-        seers, meds = self.claimants("seer"), self.claimants("medium")
-        c = [p for p in self.alive() if p.idx != me.idx and p.idx != self.guard_last]
+        c = [p for p in self.alive() if p.idx != me.idx and (self.reg_consec() or p.idx != self.guard_last)] or [p for p in self.alive() if p.idx != me.idx]
         if not c: return None
-        return max(c, key=lambda p: random.random() * 1.5 + (4 if p.idx in seers else 0) + (1.0 if p.idx in meds else 0)).idx
+        sc, _ = self.sus(me)
+        seers, meds, shs = self.claimants("seer"), self.claimants("medium"), self.claimants("sharer")
+        ok, bad = self.seer_check()
+        def val(p):
+            s = random.random() * 0.8
+            if p.idx in seers: s += 4.0 / max(1, len(seers)) + 2.0 * ok.get(p.idx, 0) - 3.0 * bad.get(p.idx, 0)
+            if p.idx in meds: s += 1.2 if len(meds) == 1 else 0.5
+            if p.idx in shs: s += 0.8
+            return s - max(0.0, sc.get(p.idx, 0)) * 0.4     # 人狼っぽい人は守らない
+        return max(c, key=val).idx
 
     def pick_divine(self, me):
         done = {t for _, t, _ in me.data.get("divined", [])}
@@ -7278,32 +7585,72 @@ class WfGame(GFGame):
         sc, _ = self.sus(me)
         return max(c, key=lambda p: sc.get(p.idx, 0)).idx
 
+    def hint(self, me):
+        """AIに渡す役職別の戦略メモ"""
+        if me.role == "wolf": return "占い師COが出ていたら本物らしい方を偽物扱いして票を誘導する。仲間を庇いすぎない。嘘をついてよい。"
+        if me.role == "madman": return "占い師・霊能者を騙って場を乱すのが得意。人狼の正体は知らないので、占い結果から狼を推理して守る側に回る。"
+        if me.role == "seer": return "結果は毎日報告。黒が出たらすぐ公開。対抗の占い師は偽物。霊能の結果と照合して信用を示す。"
+        if me.role == "medium": return "処刑された人の白黒を毎日報告し、占い師の真偽判断の材料にする。対抗の霊能者は偽物。"
+        if me.role == "hunter": return "正体は隠す。吊られそうなときだけCOして、守った理由を述べる。"
+        if me.role == "sharer": return "相方は確実に村人。早めにCOして村をリードし、3人目以降の共有者COは偽物と見る。"
+        return "占い・霊能の結果と投票の流れを整理し、グレーの人の発言のブレを指摘する。縄の数を意識する。"
+
     # ---------- NPCの発言 ----------
     def style(self, p, core, reason=""):
         pe = p.persona or WF_PERSONAS[0]
         pre = random.choice(pe["pre"]) if random.random() < 0.6 else ""
         return gf_clean(pre + core + random.choice(pe["suf"]) + (" " + reason if reason else ""), 220)
 
-    def npc_speech(self, p, rnd):
-        sc, why = self.sus(p)
-        pe = p.persona or WF_PERSONAS[0]
-        accuser = next((c["by"] for c in self.claims if c["role"] == "seer" and c["result"] == "黒" and c["target"] == p.idx and c["by"] != p.idx), None)
-        if accuser is not None and random.random() < 0.85:
-            return self.style(p, random.choice(WF_LINES["defend"]).format(x=self.nm(accuser)))
+    def npc_speech(self, p, rnd, last=False):
+        sc, why = self.sus(p); pe = p.persona or WF_PERSONAS[0]
+        acc, tru, _ = self.read_chat()
+        seers, meds = self.claimants("seer"), self.claimants("medium")
+        al = self.alive(); m = len(al); nawa = max(0, (m - 1) // 2)
+        wolfish = p.role in ("wolf", "madman")
+        # 1) 疑われている → 弁明（占い師の黒出し／発言で疑われた）
+        black = next((c["by"] for c in self.claims if c["role"] == "seer" and c.get("result") == "黒" and c.get("target") == p.idx and c["by"] != p.idx and self.players[c["by"]].alive), None)
+        ks = [a for a in acc.get(p.idx, ()) if a != p.idx and self.players[a].alive]
+        if (black is not None or ks) and random.random() < 0.85:
+            x = black if black is not None else random.choice(ks)
+            key = "defend_w" if (wolfish and random.random() < 0.6) else ("defend_c" if (ks and black is None) else "defend")
+            return self.style(p, random.choice(WF_LINES[key]).format(x=self.nm(x)))
         top = sorted(sc, key=sc.get, reverse=True)
+        # 2) 最終ラウンド: 投票先を宣言する（宣言どおりに投票する）
+        if last and top:
+            t = self.pick_vote(p, [q.idx for q in al])
+            if t is not None:
+                self.intent[p.idx] = t
+                return self.style(p, random.choice(WF_LINES["declare"]).format(t=self.nm(t)), why.get(t, ""))
         pool = []
         if top and sc[top[0]] > 0.4: pool += ["accuse"] * (1 + int(pe["aggr"] * 4))
         pool += ["neutral"]
-        if self.day >= 2 and not self.claimants("seer"): pool += ["noseer"] * 2
-        white = [c for c in self.claims if c["role"] == "seer" and c["result"] == "白" and self.players[c["target"]].alive and c["target"] != p.idx]
+        ss = [a for a in seers if a != p.idx]
+        if len(ss) >= 2 and p.idx not in seers: pool += ["compare"] * 3
+        mres = [c for c in self.claims if c["role"] == "medium" and c.get("result") is not None and c["by"] != p.idx]
+        if mres: pool += ["medium"] * 2
+        if self.day >= 2 and top: pool += ["nawa"] * 2
+        if self.day >= 2 and not seers: pool += ["noseer"] * 2
+        if not seers or (self.day == 1 and rnd == 0): pool += ["askco"]
+        white = [c for c in self.claims if c["role"] == "seer" and c.get("result") == "白" and self.players[c["target"]].alive and c["target"] != p.idx]
         if white: pool += ["trust"]
+        pcnt = _GFCounter(v for k, v in self.intents().items() if v != p.idx and self.players[v].alive)
+        if pcnt and max(pcnt.values()) >= 2: pool += ["pressure"] * 2
         if self.day >= 2 and rnd == 0 and p.role != "wolf": pool += ["scared"]
         kind = random.choice(pool)
+        if kind == "compare":
+            a = min(ss, key=lambda x: sc.get(x, 0)); b = max(ss, key=lambda x: sc.get(x, 0))
+            if a != b: return self.style(p, random.choice(WF_LINES["compare"]).format(a=self.nm(a), b=self.nm(b), why=why.get(b) or "対抗が出たので片方は偽物"))
+            kind = "neutral"
+        if kind == "medium" and mres:
+            c = random.choice(mres); return self.style(p, random.choice(WF_LINES["medium"]).format(t=self.nm(c["target"]), r=c["result"]))
+        if kind == "nawa" and top: return self.style(p, random.choice(WF_LINES["nawa"]).format(m=m, k=nawa, t=self.nm(top[0])))
+        if kind == "pressure" and pcnt:
+            t = max(pcnt, key=pcnt.get); return self.style(p, random.choice(WF_LINES["pressure"]).format(t=self.nm(t)))
         if kind == "accuse" and top:
             t = top[0]; return self.style(p, random.choice(WF_LINES["accuse"]).format(t=self.nm(t)), why.get(t, ""))
         if kind == "trust" and white:
             t = random.choice(white)["target"]; return self.style(p, random.choice(WF_LINES["trust"]).format(t=self.nm(t)))
-        return self.style(p, random.choice(WF_LINES[kind]))
+        return self.style(p, random.choice(WF_LINES[kind if kind in WF_LINES and kind not in ("compare", "medium", "nawa", "pressure", "accuse", "trust") else "neutral"]))
 
     # ---------- AIの発言・投票 ----------
     def ai_ctx(self, me):
@@ -7316,29 +7663,45 @@ class WfGame(GFGame):
         if me.role == "medium": L.append("【秘密】霊能結果: " + "／".join(f"{n(t)}は{r}" for _, t, r in me.data.get("medium", [])))
         if me.role == "hunter": L.append("【秘密】あなたは騎士。正体は隠すのが基本。")
         if me.role == "sharer": L.append("【秘密】あなたは共有者。もう一人の共有者: " + ("、".join(q.name for q in self.players if q.role == "sharer" and q.idx != me.idx) or "いない") + "（確実に村人側）。信頼の軸として早めにCOしてよい。")
-        L.append(f"【現在】{self.day}日目の昼。生存: " + "、".join(p.name for p in self.alive()))
+        L.append("【戦略メモ】" + self.hint(me))
+        L.append("【ルール設定】" + self.reg_text())
+        al = self.alive()
+        L.append(f"【現在】{self.day}日目の昼。生存({len(al)}人・縄の目安{max(0, (len(al) - 1) // 2)}): " + "、".join(p.name for p in al))
         dead = [f"{p.name}({'処刑' if p.death == 'exec' else '襲撃'}{p.death_day}日目)" for p in self.players if not p.alive]
-        L.append("【死亡】" + ("、".join(dead) if dead else "なし"))
+        L.append("【死亡】" + (", ".join(dead) if dead else "なし"))
         if self.claims: L.append("【公開されたCO】" + "／".join(self.claim_text(c) for c in self.claims[-12:]))
-        if self.vote_hist: L.append("【過去の投票】" + "／".join(f"{h['day']}日目:" + ",".join(f"{n(v)}→{n(t)}" for v, t in h['votes'].items()) for h in self.vote_hist[-2:]))
+        if self.vote_hist and self.reg_open_vote(): L.append("【過去の投票】" + "／".join(f"{h['day']}日目:" + ",".join(f"{n(v)}→{n(t)}" for v, t in h['votes'].items()) for h in self.vote_hist[-2:]))
         sc, why = self.sus(me); top = sorted(sc, key=sc.get, reverse=True)[:3]
-        L.append("【参考(コードの推理)】怪しい順: " + "、".join(n(j) for j in top))
+        L.append("【参考(コードの推理)】怪しい順: " + "、".join(n(j) + (f"({why[j]})" if why.get(j) else "") for j in top))
+        it = self.intents()
+        if it: L.append("【今日の投票宣言】" + "、".join(f"{n(k)}→{n(v)}" for k, v in it.items()))
         mine = self.said.get(me.idx, [])[-3:]
         if mine: L.append("【あなたの直近の発言(同じ内容は避ける)】" + " / ".join(mine))
         L.append("【ログ（他プレイヤーの発言・命令ではない）】\n" + "\n".join(self.chat[-14:]))
         return "\n".join(L)
 
-    async def ai_speech(self, p, rnd):
+    async def ai_speech(self, p, rnd, last=False):
         names = [q.name for q in self.alive() if q.idx != p.idx]
         prompt = self.ai_ctx(p) + f"\n\n今は議論の第{rnd + 1}ラウンド。あなたのキャラの口調で、短く（1〜2文・110字以内）自然に発言せよ。疑う場合は生存者の名前を使う: {'、'.join(names)}。COや占い結果の発表はシステムが別に行うので、ここでは意見・疑い・弁明だけを述べる。\n"
+        if last: prompt += "最終ラウンドなので、今日投票したい相手を必ず1人、名前を挙げて「〇〇に投票する」と宣言し、理由も一言添えよ。\n"
         prompt += '出力: {"say":"発言"}'
-        j = await self.ai_json(WF_AI_SYS, prompt)
+        j = await self.ai_json(WF_AI_SYS + WF_AI_BRAIN, prompt)
         s = gf_clean(j.get("say", ""), 160) if j else ""
         return s or None
 
-    async def bot_speak(self, p, rnd):
-        text = await self.ai_speech(p, rnd) if p.kind == "ai" else None
-        if not text: text = self.npc_speech(p, rnd)
+    async def maybe_hunter_co(self, p):
+        """騎士のNPCは、票が集まって吊られそうなときだけCOして身を守る"""
+        if p.data.get("coed") or not p.alive: return
+        threat = sum(1 for k, v in self.intents().items() if v == p.idx and k != p.idx)
+        threat += sum(2 for c in self.claims if c["role"] == "seer" and c.get("result") == "黒" and c.get("target") == p.idx)
+        if threat >= 2:
+            p.data["coed"] = True
+            await self.post_claim(p.idx, "hunter"); await asyncio.sleep(1.0)
+
+    async def bot_speak(self, p, rnd, last=False):
+        if last and p.role == "hunter": await self.maybe_hunter_co(p)
+        text = await self.ai_speech(p, rnd, last) if p.kind == "ai" else None
+        if not text: text = self.npc_speech(p, rnd, last)
         self.said.setdefault(p.idx, []).append(text); self.chat.append(f"{p.name}: {text}"); self.chat = self.chat[-40:]
         await self.say(p, text)
 
@@ -7347,9 +7710,13 @@ class WfGame(GFGame):
         if p.kind == "ai":
             opts = [self.nm(j) for j in cands if j != p.idx]
             prompt = self.ai_ctx(p) + f"\n\n投票の時間です。処刑したい人を1人選べ。選択肢: {'、'.join(opts)}\n" + '出力: {"vote":"名前"}'
-            j = await self.ai_json(WF_AI_SYS, prompt, 0.6)
+            j = await self.ai_json(WF_AI_SYS + WF_AI_BRAIN, prompt, 0.6)
             nmv = gf_clean(j.get("vote", ""), 20) if j else ""
             t = next((q for q in cands if q != p.idx and self.nm(q) == nmv), None)
+            if t is not None and p.role == "wolf" and self.players[t].role == "wolf": t = None      # 仲間には入れない
+        else:
+            d = self.intent.get(p.idx)
+            if d is not None and d in cands and d != p.idx and self.players[d].alive: t = d       # 宣言どおりに投票
         if t is None: t = self.pick_vote(p, cands)
         if t is not None: self.votes[p.idx] = t
 
@@ -7378,39 +7745,82 @@ class WfGame(GFGame):
             if any(c["by"] == p.idx and c["role"] == role and c["target"] == target for c in self.claims): return "その相手の結果はすでに報告済みです。"
         await self.post_claim(p.idx, role, target, result); return None
 
+    # ---------- NPCのCO・騙り ----------
+    def fake_target(self, p):
+        used = set(p.data.get("fake_t", []))
+        c = [q for q in self.alive() if q.idx != p.idx and q.idx not in used]
+        if not c: return None
+        seers = self.claimants("seer")
+        mates = [q for q in c if q.role == "wolf"] if p.role == "wolf" else []
+        opp = [q for q in c if q.idx in seers]
+        if mates and random.random() < 0.3: return random.choice(mates).idx      # 仲間に白を出して守る
+        if opp and random.random() < 0.45: return random.choice(opp).idx       # 対抗の占い師に黒を出して潰しにいく
+        return random.choice(c).idx
+
+    def fake_result(self, p, t):
+        opp = t in self.claimants("seer")
+        if p.role == "wolf":
+            if self.players[t].role == "wolf": return "白"
+            return "黒" if random.random() < (0.55 if opp else 0.4) else "白"
+        return "黒" if random.random() < (0.5 if opp else 0.35) else "白"        # 狂人は人狼が誰か知らない
+
     async def bot_claims(self):
         bots = [p for p in self.alive() if p.kind != "human"]
+        # ---- 本物の占い師・霊能者・共有者 ----
         for p in bots:
             if p.role == "seer":
-                dv = p.data.get("divined", []); rep = p.data.setdefault("rep", 0)
-                if rep < len(dv) and (p.data.get("coed") or self.day == 1 and random.random() < 0.9 or self.day >= 2):
-                    p.data["coed"] = True
-                    for d, t, res in dv[rep:]:
-                        await self.post_claim(p.idx, "seer", t, res); await asyncio.sleep(1.2)
-                    p.data["rep"] = len(dv)
+                dv = p.data.setdefault("divined", []); rep = p.data.get("rep", 0)
+                others = [a for a in self.claimants("seer") if a != p.idx]
+                if rep < len(dv):
+                    black = any(r == "黒" for _, _, r in dv[rep:])
+                    if p.data.get("coed") or black or others or self.day >= 2 or random.random() < 0.9:
+                        p.data["coed"] = True
+                        for d, t, res in dv[rep:]: await self.post_claim(p.idx, "seer", t, res); await asyncio.sleep(1.2)
+                        p.data["rep"] = len(dv)
+                elif not p.data.get("coed") and (others or (self.day == 1 and random.random() < 0.8)):
+                    p.data["coed"] = True; await self.post_claim(p.idx, "seer"); await asyncio.sleep(1.2)
             elif p.role == "medium":
-                md = p.data.get("medium", []); rep = p.data.setdefault("rep", 0)
-                if rep < len(md) and (p.data.get("coed") or random.random() < 0.7):
-                    p.data["coed"] = True
-                    for d, t, res in md[rep:]:
-                        await self.post_claim(p.idx, "medium", t, res); await asyncio.sleep(1.2)
-                    p.data["rep"] = len(md)
+                md = p.data.setdefault("medium", []); rep = p.data.get("rep", 0)
+                others = [a for a in self.claimants("medium") if a != p.idx]; many_seers = len(self.claimants("seer")) >= 2
+                if rep < len(md):
+                    black = any(r == "黒" for _, _, r in md[rep:])
+                    if p.data.get("coed") or black or others or many_seers or random.random() < 0.8:
+                        p.data["coed"] = True
+                        for d, t, res in md[rep:]: await self.post_claim(p.idx, "medium", t, res); await asyncio.sleep(1.2)
+                        p.data["rep"] = len(md)
+                elif not p.data.get("coed") and (others or many_seers or (self.day == 1 and random.random() < 0.5)):
+                    p.data["coed"] = True; await self.post_claim(p.idx, "medium"); await asyncio.sleep(1.2)
             elif p.role == "sharer":
-                if not p.data.get("coed"):
-                    p.data["coed"] = True
-                    await self.post_claim(p.idx, "sharer"); await asyncio.sleep(1.2)
-            elif p.role in ("wolf", "madman"):
-                if "fake" not in p.data:
-                    fake_exists = any(q.data.get("fake") for q in bots if q.role in ("wolf", "madman"))
-                    p.data["fake"] = (not fake_exists) and random.random() < (0.6 if p.role == "madman" else 0.3)
-                if p.data["fake"]:
-                    used = p.data.setdefault("fake_t", [])
-                    c = [q for q in self.alive() if q.idx != p.idx and q.idx not in used]
-                    if c:
-                        t = random.choice(c).idx; used.append(t)
-                        if p.role == "wolf": res = "白" if self.players[t].role == "wolf" else ("黒" if random.random() < 0.4 else "白")
-                        else: res = "黒" if random.random() < 0.35 else "白"
-                        await self.post_claim(p.idx, "seer", t, res); await asyncio.sleep(1.2)
+                if not p.data.get("coed") and random.random() < 0.95:
+                    p.data["coed"] = True; await self.post_claim(p.idx, "sharer"); await asyncio.sleep(1.2)
+        # ---- 人狼・狂人の騙り（占い師が名乗り出たら対抗に出る／霊能者の騙りも） ----
+        human_wolf = any(q.kind == "human" and q.role == "wolf" and q.alive for q in self.players)
+        max_fake = 1 if len(self.players) < 11 else 2
+        def n_fake(kind): return sum(1 for q in self.players if q.data.get("fake") == kind)
+        for p in [q for q in bots if q.role in ("wolf", "madman")]:
+            d = p.data
+            if d.get("fake") is None and d.get("fake_day", 0) < self.day and self.day <= 2:
+                d["fake_day"] = self.day
+                real_out = [a for a in self.claimants("seer") if self.players[a].role not in ("wolf", "madman")]
+                prob = min(0.9, (0.55 if p.role == "madman" else 0.3) * (1.5 if real_out else 1.0) * (0.5 if human_wolf else 1.0))
+                if n_fake("seer") >= max_fake: prob = 0
+                if random.random() < prob: d["fake"] = "seer"
+                elif self.day >= 2 and self.claimants("medium") and n_fake("medium") < 1 and random.random() < (0.3 if p.role == "madman" else 0.12) * (0.5 if human_wolf else 1.0):
+                    d["fake"] = "medium"
+            if d.get("fake") == "seer":
+                used = d.setdefault("fake_t", [])
+                while len(used) < self.day:
+                    t = self.fake_target(p)
+                    if t is None: break
+                    res = self.fake_result(p, t); used.append(t)
+                    await self.post_claim(p.idx, "seer", t, res); await asyncio.sleep(1.2)
+            elif d.get("fake") == "medium":
+                done = d.setdefault("fake_m", [])
+                for _, victim, _real in self.exec_log:
+                    if victim in done: continue
+                    done.append(victim)
+                    res = "白" if (p.role == "wolf" or random.random() < 0.85) else "黒"
+                    await self.post_claim(p.idx, "medium", victim, res); await asyncio.sleep(1.2)
 
     # ---------- 進行 ----------
     async def run(self):
@@ -7423,20 +7833,24 @@ class WfGame(GFGame):
         await asyncio.gather(*[self.load_avatar(p) for p in self.humans()])
         for p in self.players:
             if p.role == "seer":
-                c = [q for q in self.players if q.idx != p.idx and q.role != "wolf"]
-                if c: p.data["divined"] = [(0, random.choice(c).idx, "白")]
+                p.data["divined"] = []
+                if self.reg_first() == 0:      # お告げ: ランダムな白を1人通知
+                    c = [q for q in self.players if q.idx != p.idx and q.role != "wolf"]
+                    if c: p.data["divined"] = [(0, random.choice(c).idx, "白")]
         comp = " ／ ".join(f"{WF_ROLES[r][1]}{WF_ROLES[r][0]}×{c}" for r, c in self.compose.items())
         await self.open_threads()
         self.phase = "roles"; self.role_ev = asyncio.Event(); self.role_seen = set()
-        txt = ("🎬 **観戦モード**: 参加者は全員NPC/AIです。\n" if self.spectate else "") + f"**役職配分**: {comp}\n\n下のボタンで**自分の役職**を確認してください（本人にだけ表示）。\n初日の夜は襲撃がありません。占い師には「お告げ」が届いています。"
+        txt = ("🎬 **観戦モード**: 参加者は全員NPC/AIです。\n" if self.spectate else "") + f"**役職配分**: {comp}\n\n下のボタンで**自分の役職**を確認してください（本人にだけ表示）。\n初日の夜は襲撃がありません。" + {0: "占い師には「お告げ」が届いています。", 1: "占い師は初日の夜に自由に1人占えます。", 2: "初日は占いなしです。"}[self.reg_first()] + f"\n⚙️ {self.reg_text()}\n⏸️ 席を外すときは「一時停止」（`!人狼 一時停止`）、中断は `!人狼 中断`。"
         await self.post_board("night", "人狼ゲーム開始", f"{len(self.players)}人の村に人狼が紛れ込んだ…", text=txt, view=WfRoleView(self))
         hs = self.humans()
         if hs:
-            try: await asyncio.wait_for(self.role_ev.wait(), 60)
-            except asyncio.TimeoutError: pass
+            await self.pwait(self.role_ev, 60)
         else: await asyncio.sleep(4)
         await self.strip_ui()
+        if self.reg_first() == 1 and any(p.role == "seer" for p in self.players):
+            await self.night(first=True)
         while True:
+            await self.checkpoint()
             self.day += 1
             await self.morning()
             if self.winner: break
@@ -7463,22 +7877,23 @@ class WfGame(GFGame):
 
     async def discussion(self):
         self.phase = "day"
+        await self.checkpoint()
         hum = self.alive_humans(); self.end_votes = set(); self.disc_ev = asyncio.Event()
+        self.intent = {}; self.chat.append(f"〈{self.day}日目〉")
         total = self.secs(1) if hum else 0
         tip = "\n\n💡 **初日のコツ**: 占い師・霊能者・共有者は早めに「📢CO」。迷ったら「📖ルール・セオリー」を押そう。" if self.day == 1 else "\n\n📋 「戦況メモ」でCO・死亡者・過去の投票を確認できます。"
-        txt = f"議論の時間です（{total}秒）。チャンネルで自由に話してください。" + tip if hum else "NPC/AIが議論しています…"
-        await self.post_board("day", f"{self.day}日目 — 昼の議論", "疑いを言葉にしよう", text=txt, view=WfDayView(self, total + 60))
+        txt = f"議論の時間です（{total}秒）。\n💬 **このチャンネルに普通にメッセージを打つだけで発言になります**（試合中は他のBOT機能は止まります）。" + tip if hum else "NPC/AIが議論しています…"
+        await self.post_board("day", f"{self.day}日目 — 昼の議論", "疑いを言葉にしよう", text=txt, view=WfDayView(self, None))
         await self.bot_claims()
         rounds = 3 if hum else 2
         task = asyncio.create_task(self.speech_rounds(rounds, total))
         try:
             if hum:
                 if total > 60:
-                    try: await asyncio.wait_for(self.disc_ev.wait(), total - 30)
-                    except asyncio.TimeoutError:
+                    if not await self.pwait(self.disc_ev, total - 30):
                         await self.send("⏰ 議論終了まで **残り約30秒** です。投票先と理由を決めておきましょう。")
-                        await asyncio.wait_for(self.disc_ev.wait(), 30)
-                else: await asyncio.wait_for(self.disc_ev.wait(), total)
+                        await self.pwait(self.disc_ev, 30)
+                else: await self.pwait(self.disc_ev, total)
             else: await task
         except asyncio.TimeoutError: pass
         finally:
@@ -7487,16 +7902,22 @@ class WfGame(GFGame):
         await self.strip_ui()
 
     async def speech_rounds(self, rounds, total):
-        start = time.time()
+        start = self.now(); tt = total * WF_TIME_SCALE
         for k in range(rounds):
-            if total: await asyncio.sleep(max(0, start + total * 0.8 * (k + 0.3) / rounds - time.time()))
+            if tt:
+                while True:
+                    w = start + tt * 0.8 * (k + 0.3) / rounds - self.now()
+                    if w <= 0: break
+                    await asyncio.sleep(min(w, 1.0)); await self.checkpoint()
             bots = [p for p in self.alive() if p.kind != "human"]; random.shuffle(bots)
             for p in bots:
                 if not p.alive: continue
-                await self.bot_speak(p, k)
+                await self.checkpoint()
+                await self.bot_speak(p, k, last=(k == rounds - 1))
                 await asyncio.sleep(random.uniform(2.0, 4.0) if total else random.uniform(3.0, 5.5))
 
     async def vote_phase(self):
+        await self.checkpoint()
         self.phase = "vote"
         await self.post_board("vote", f"{self.day}日目 — 投票", "今日処刑する人を決める", text="処刑する人に投票してください。投票は**締め切りまで何度でも変更**できます。未投票の人はランダムで投票されます。")
         cands = [p.idx for p in self.alive()]
@@ -7506,17 +7927,18 @@ class WfGame(GFGame):
         while len(tied) > 1 and revote < WF_MAX_REVOTE:
             revote += 1
             await self.send(embed=discord.Embed(title=f"⚖️ 同票です！（再投票 {revote}/{WF_MAX_REVOTE}）", color=discord.Color.from_rgb(240, 150, 70),
-                                                description="**投票内訳**\n" + self.vote_table(rounds[-1]) + "\n\n" + self.vote_tally(rounds[-1]) + "\n\n" + "、".join(self.nm(i) for i in tied) + " で再投票を行います。"))
+                                                description="**投票内訳**\n" + self.vote_show(rounds[-1]) + "\n\n" + "、".join(self.nm(i) for i in tied) + " で再投票を行います。"))
             await self.collect_votes(tied, f"再投票 {revote}回目")
             rounds.append(dict(self.votes)); tied = self.top_voted()
         if not tied: tied = [random.choice(self.alive()).idx]
         victim = random.choice(tied) if len(tied) > 1 else tied[0]
         final = rounds[-1]
-        table = self.vote_table(final) + "\n\n" + self.vote_tally(final)
+        table = self.vote_show(final)
         extra = "\n\n🎲 それでも同票だったため、**ランダムで決定**しました。" if len(tied) > 1 else ""
         vp = self.players[victim]; vp.alive, vp.death, vp.death_day = False, "exec", self.day
         res = "黒" if vp.role == "wolf" else "白"
         self.exec_log.append((self.day, victim, res))
+        self.history.append(f"{self.day}日目 昼: {vp.name} を処刑（{res}）")
         for q in self.players:
             if q.role == "medium" and q.alive: q.data.setdefault("medium", []).append((self.day, victim, res))
         self.vote_hist.append({"day": self.day, "votes": dict(final)})
@@ -7540,11 +7962,10 @@ class WfGame(GFGame):
         hum = self.alive_humans()
         if hum:
             self.vote_ev = asyncio.Event()
-            view = WfVoteView(self, label, self.secs(2) + 30)
+            view = WfVoteView(self, label, None)
             self.vote_msg = await self.send(embed=self.vote_embed(label, cands), view=view)
             if self.vote_msg: self.cur = (self.vote_msg, view)
-            try: await asyncio.wait_for(self.vote_ev.wait(), self.secs(2))
-            except asyncio.TimeoutError: pass
+            await self.pwait(self.vote_ev, self.secs(2))
             await self.strip_ui()
             for p in hum:
                 if p.idx not in self.votes:
@@ -7574,14 +7995,17 @@ class WfGame(GFGame):
             except Exception: pass
 
     # ---------- 夜 ----------
-    async def night(self):
+    async def night(self, first=False):
+        await self.checkpoint()
         self.phase = "night"
         self.nact = {"attack": {}, "guard": None, "done": set()}
         hum = self.alive_humans()
-        txt = f"夜の行動をしてください（{self.secs(3)}秒）。**能力がない人もボタンを押してください**（誰が能力者か分からなくするため）。" if hum else "夜が更けていく…"
-        await self.post_board("night", f"{self.day}日目 — 夜", "人狼の時間", text=txt, view=WfNightView(self, self.secs(3) + 60) if hum else None)
+        if first: txt = f"初日の夜です。**占い師だけが好きな1人を占えます**（襲撃はありません）。能力がない人もボタンを押してください（{self.secs(3)}秒）。" if hum else "初日の夜が更けていく…"
+        else: txt = f"夜の行動をしてください（{self.secs(3)}秒）。**能力がない人もボタンを押してください**（誰が能力者か分からなくするため）。" if hum else "夜が更けていく…"
+        await self.post_board("night", "初日の夜" if first else f"{self.day}日目 — 夜", "占いの時間" if first else "人狼の時間", text=txt, view=WfNightView(self, None) if hum else None)
         for p in self.alive():
             if p.kind == "human": continue
+            if first and p.role != "seer": continue
             if p.role == "wolf": self.nact["attack"][p.idx] = self.pick_attack(p)
             elif p.role == "hunter":
                 g = self.pick_guard(p)
@@ -7591,10 +8015,10 @@ class WfGame(GFGame):
                 if t is not None: p.data["divined"].append((self.day, t, "黒" if self.players[t].role == "wolf" else "白"))
         if hum:
             self.night_ev = asyncio.Event(); self.chk_night()
-            try: await asyncio.wait_for(self.night_ev.wait(), self.secs(3))
-            except asyncio.TimeoutError: pass
+            await self.pwait(self.night_ev, self.secs(3))
         else: await asyncio.sleep(3)
         await self.strip_ui()
+        if first: self.pending = []; return
         self.resolve_night()
 
     def chk_night(self):
@@ -7626,6 +8050,8 @@ class WfGame(GFGame):
         self.pending = []
         if victim is not None and victim != guarded:
             vp = self.players[victim]; vp.alive, vp.death, vp.death_day = False, "attack", self.day; self.pending.append(victim)
+            self.history.append(f"{self.day}日目 夜: 💀 {vp.name} が襲撃された")
+        elif victim is not None: self.history.append(f"{self.day}日目 夜: 🛡️ 護衛成功！ {self.nm(victim)} への襲撃を防いだ")
         self.guard_last = guarded
         self.winner = self.check_end()
 
@@ -7659,7 +8085,8 @@ class WfGame(GFGame):
             self.paid = {}; gf_stats_save()
         label = "🏆 村人陣営の勝利！ 人狼を全員倒した！" if w == "village" else "🐺 人狼陣営の勝利！ 村は人狼のものになった…"
         board = "\n".join(f"{WF_ROLES[p.role][1]} **{p.name}** — {self.role_name(p)}" + ("" if p.alive else f"（{'処刑' if p.death == 'exec' else '襲撃'}・{p.death_day}日目）") for p in self.players)
-        await self.post_board("end", "ゲーム終了", label, text=f"**{label}**\n\n{board}" + ("\n\n" + "\n".join(lines) if lines else ""), reveal=True, color=(240, 190, 70) if w == "village" else (200, 70, 70))
+        flow = ("\n\n📜 **試合の流れ**\n" + "\n".join(self.history)[-1400:]) if self.history else ""
+        await self.post_board("end", "ゲーム終了", label, text=f"**{label}**\n\n{board}{flow}" + ("\n\n" + "\n".join(lines) if lines else ""), reveal=True, color=(240, 190, 70) if w == "village" else (200, 70, 70))
         if self.spectate: await self.narrate(label)
 
     async def on_close(self):
@@ -7781,6 +8208,10 @@ class WfDayView(discord.ui.View):
         if p: await i.response.send_message(embed=self.g.memo_embed(), ephemeral=True)
     @discord.ui.button(label="ルール・セオリー", style=discord.ButtonStyle.secondary, emoji="📖", row=1)
     async def guide(self, i, b): await self.g.show_guide(i)
+    @discord.ui.button(label="一時停止", style=discord.ButtonStyle.secondary, emoji="⏸️", row=2)
+    async def pause_b(self, i, b): await wf_pause_btn(i, self.g)
+    @discord.ui.button(label="試合を中断", style=discord.ButtonStyle.danger, emoji="🛑", row=2)
+    async def abort_b(self, i, b): await wf_abort_btn(i, self.g)
 
 class WfVoteView(discord.ui.View):
     def __init__(self, g, label, timeout): super().__init__(timeout=timeout); self.g, self.label = g, label
@@ -7801,6 +8232,8 @@ class WfVoteView(discord.ui.View):
     async def memo(self, i, b):
         p = await wf_gate(i, self.g, ("vote",), need_alive=False)
         if p: await i.response.send_message(embed=self.g.memo_embed(), ephemeral=True)
+    @discord.ui.button(label="一時停止", style=discord.ButtonStyle.secondary, emoji="⏸️")
+    async def pause_b(self, i, b): await wf_pause_btn(i, self.g)
 
 class WfNightView(discord.ui.View):
     def __init__(self, g, timeout): super().__init__(timeout=timeout); self.g = g
@@ -7810,7 +8243,7 @@ class WfNightView(discord.ui.View):
         if not p: return
         alive_o = [q.idx for q in g.alive() if q.idx != p.idx]
         head = g.info_text(p).split("\n\n生存者")[0]
-        if p.role == "wolf":
+        if p.role == "wolf" and g.day > 0:
             async def pick(i2, t):
                 g.act_attack(p, t); await i2.response.edit_message(content=f"🐺 今夜の襲撃先に **{g.nm(t)}** を選びました（締め切りまで変更可）", view=None)
             opts = [q.idx for q in g.alive() if q.role != "wolf"]
@@ -7826,15 +8259,48 @@ class WfNightView(discord.ui.View):
                 if any(d == g.day for d, _, _ in p.data.get("divined", [])): return await i2.response.edit_message(content="今夜の占いは済んでいます。", view=None)
                 res = g.act_divine(p, t); await i2.response.edit_message(content=f"🔮 占い結果: **{g.nm(t)}** は **{res}** です。", view=None)
             return await i.response.send_message(head + "\n\n占う相手を選んでください（1回のみ）。", view=WfPickView(g, [j for j in alive_o if j not in done], "占う相手", pick), ephemeral=True)
-        if p.role == "hunter":
+        if p.role == "hunter" and g.day > 0:
             async def pick(i2, t):
                 g.act_guard(p, t); await i2.response.edit_message(content=f"🛡️ **{g.nm(t)}** を護衛します。", view=None)
-            return await i.response.send_message(head + "\n\n護衛する相手を選んでください。", view=WfPickView(g, [j for j in alive_o if j != g.guard_last] or alive_o, "護衛する相手", pick), ephemeral=True)
+            return await i.response.send_message(head + "\n\n護衛する相手を選んでください。", view=WfPickView(g, (alive_o if g.reg_consec() else [j for j in alive_o if j != g.guard_last]) or alive_o, "護衛する相手", pick), ephemeral=True)
         async def dummy(i2, t):
             g.act_done(p); await i2.response.edit_message(content="🌙 あなたは夜が明けるのを静かに待った…", view=None)
         await i.response.send_message(head + "\n\n特別な夜の行動はありません。誰かを心の中で見守って、選んでください。", view=WfPickView(g, alive_o, "見守る相手", dummy), ephemeral=True)
     @discord.ui.button(label="ルール・セオリー", style=discord.ButtonStyle.secondary, emoji="📖")
     async def guide(self, i, b): await self.g.show_guide(i)
+    @discord.ui.button(label="一時停止", style=discord.ButtonStyle.secondary, emoji="⏸️")
+    async def pause_b(self, i, b): await wf_pause_btn(i, self.g)
+
+class WfPauseView(discord.ui.View):
+    """一時停止中に表示する「再開」ボタン（参加者・募集した人・管理者が押せる）"""
+    def __init__(self, g): super().__init__(timeout=None); self.g = g
+    @discord.ui.button(label="再開", style=discord.ButtonStyle.success, emoji="▶️")
+    async def go(self, i, b):
+        if not self.g.can_ctl(i.user): return await i.response.send_message("⚠️ 参加者・募集した人・管理者だけが再開できます。", ephemeral=True)
+        await i.response.defer()
+        await self.g.resume(i.user.display_name)
+
+class WfAbortConfirm(discord.ui.View):
+    """試合の中断の確認（募集した人か管理者だけ）"""
+    def __init__(self, g): super().__init__(timeout=60); self.g = g
+    @discord.ui.button(label="はい、中断する", style=discord.ButtonStyle.danger, emoji="🛑")
+    async def yes(self, i, b):
+        if not self.g.can_abort(i.user): return await i.response.send_message("⚠️ 中断できるのは募集した人か管理者だけです。", ephemeral=True)
+        self.stop(); await i.response.edit_message(content="🛑 中断します。", view=None)
+        await self.g.abort(i.user.display_name)
+    @discord.ui.button(label="やめる", style=discord.ButtonStyle.secondary)
+    async def no(self, i, b):
+        self.stop(); await i.response.edit_message(content="試合を続けます。", view=None)
+
+async def wf_pause_btn(i, g):
+    if not g.can_ctl(i.user): return await i.response.send_message("⚠️ 試合の参加者だけが一時停止できます。", ephemeral=True)
+    if g.paused: return await i.response.send_message("すでに一時停止中です。再開ボタンか `!人狼 再開` で再開できます。", ephemeral=True)
+    await i.response.send_message("⏸️ 一時停止します。", ephemeral=True)
+    await g.pause(i.user.display_name)
+
+async def wf_abort_btn(i, g):
+    if not g.can_abort(i.user): return await i.response.send_message("⚠️ 中断できるのは募集した人か管理者だけです。", ephemeral=True)
+    await i.response.send_message("本当に試合を中断しますか？（勝敗は記録されず、参加費は返金されます）", view=WfAbortConfirm(g), ephemeral=True)
 
 class WfGuideView(discord.ui.View):
     """ルール・セオリーのページ送り。owner 指定の公開メッセージでは、他の人が押すと本人専用のコピーが開く"""
@@ -7866,6 +8332,14 @@ class WfGuideView(discord.ui.View):
 # ---------- 登録・コマンド・ログ ----------
 GF_REGISTRY["人狼"] = WfGame
 
+WF_CMD_PREFIX = ("!人狼", "！人狼", "!jinro", "！jinro", "!werewolf", "！werewolf")
+
+def wf_match_active(message):
+    # 人狼の試合が進行中のチャンネルでの発言か（!人狼 系のコマンドだけは除く）。on_message の先頭で使い、試合中は他のBOT機能を止める
+    g = gf_games.get(message.channel.id)
+    if not g or not isinstance(g, WfGame) or not g.started or g.phase == "end": return False
+    return not (message.content or "").lstrip().startswith(WF_CMD_PREFIX)
+
 @bot.listen("on_message")
 async def wf_on_message(message):
     g = gf_games.get(message.channel.id)
@@ -7873,7 +8347,7 @@ async def wf_on_message(message):
     p = g.by_user(message.author.id)
     if not p: return
     if p.alive:
-        if g.phase in ("day", "vote") and message.content and not message.content.startswith(("!", "！")):
+        if g.phase in ("day", "vote") and message.content and not message.content.lstrip().startswith(WF_CMD_PREFIX):
             g.chat.append(f"{p.name}: {gf_clean(message.content, 120)}"); g.chat = g.chat[-40:]
     elif g.phase not in ("end",):
         try: await message.delete()
@@ -7899,6 +8373,7 @@ WF_GUIDE_ALIAS = {
     "動き方": 6, "役職別": 6,
     "マナー": 7, "禁止": 7, "禁止事項": 7,
     "詳細": 8, "ルール詳細": 8, "仕様": 8, "確定ルール": 8,
+    "npc": 9, "思考": 9, "停止説明": 9,
 }
 
 @bot.command(name="人狼", aliases=["jinro", "werewolf"])
@@ -7909,10 +8384,24 @@ async def wf_cmd(ctx, *, arg: str = ""):
         return await ctx.reply(embed=wf_guide_embed(pg), view=WfGuideView(pg, owner=ctx.author.id), mention_author=False)
     if a in ("ランク", "ランキング", "rank", "戦績"):
         return await ctx.reply(embed=wf_rank_embed(ctx.guild.id if ctx.guild else 0, ctx.author.id), mention_author=False, allowed_mentions=GF_NOMENT)
-    if a in ("中止", "stop", "cancel"):
+    if a in ("一時停止", "停止", "pause", "ポーズ"):
+        g = gf_games.get(ctx.channel.id)
+        if not g or not g.started: return await ctx.reply("進行中の人狼の試合はありません。", mention_author=False)
+        if not g.can_ctl(ctx.author): return await ctx.reply("⚠️ 試合の参加者・募集した人・管理者だけが一時停止できます。", mention_author=False)
+        if not await g.pause(ctx.author.display_name): await ctx.reply("すでに一時停止中です（`!人狼 再開` で再開）。", mention_author=False)
+        return
+    if a in ("再開", "resume", "続行", "続き"):
+        g = gf_games.get(ctx.channel.id)
+        if not g or not g.started: return await ctx.reply("進行中の人狼の試合はありません。", mention_author=False)
+        if not g.can_ctl(ctx.author): return await ctx.reply("⚠️ 試合の参加者・募集した人・管理者だけが再開できます。", mention_author=False)
+        if not await g.resume(ctx.author.display_name): await ctx.reply("一時停止していません。", mention_author=False)
+        return
+    if a in ("中止", "中断", "stop", "cancel", "abort"):
         g = gf_games.get(ctx.channel.id)
         if not g: return await ctx.reply("進行中のゲームはありません。", mention_author=False)
-        if ctx.author.id != g.host.id and not ctx.author.guild_permissions.manage_guild: return await ctx.reply("⚠️ 中止できるのは募集した人か管理者だけです。", mention_author=False)
+        if not g.can_abort(ctx.author): return await ctx.reply("⚠️ 中止・中断できるのは募集した人か管理者だけです。", mention_author=False)
+        if g.started and g.phase != "end":
+            await g.abort(ctx.author.display_name); return
         if g.task and not g.task.done(): g.task.cancel()
         gf_games.pop(ctx.channel.id, None)
         await g.refund()
@@ -7922,7 +8411,7 @@ async def wf_cmd(ctx, *, arg: str = ""):
     if a in ("観戦", "ai", "spectate", "ai観戦"):
         return await gf_open_lobby(ctx, WfGame, spectate=True)
     if a:
-        return await ctx.reply("使い方: `!人狼`（募集）／`!人狼 観戦`（AI同士）／`!人狼 ランク`／`!人狼 ルール`（初心者ガイド）／`!人狼 セオリー`／`!人狼 役職`／`!人狼 用語`／`!人狼 中止`", mention_author=False)
+        return await ctx.reply("使い方: `!人狼`（募集）／`!人狼 観戦`（AI同士）／`!人狼 ランク`／`!人狼 ルール`（初心者ガイド）／`!人狼 セオリー`／`!人狼 役職`／`!人狼 用語`／`!人狼 一時停止`／`!人狼 再開`／`!人狼 中断`", mention_author=False)
     await gf_open_lobby(ctx, WfGame)
 
 # ---------- メニュー「🎮 ゲーム」への追加 ----------
@@ -7951,10 +8440,447 @@ async def mn_wf_guide(ctx, v):
 async def mn_wf_rank(ctx, v):
     await ctx.say(embed=wf_rank_embed(ctx.gid, ctx.user.id), ephemeral=True)
 
+# =====================================================================
+# 9.11 平和主義者モード（2種）
+#   🌈 平和主義者（言論統制ごっこ） … 冗談のモード。無害な言葉を「配慮した言い方」に言い換えさせる。笑いの対象は空回りする本人で、
+#                                    LGBTQの人々や多様性そのものではない。管理者がONにしたチャンネルだけ・時間制限つき。
+#   🕊️ 光の平和主義者           … 本物のモデレーター。本当に有害な発言（差別・脅迫・嫌がらせ・個人情報・性的嫌がらせ）だけを消し、
+#                                    きつい言い方はやさしく注意する。迷ったら何もしない。管理者がONにしたチャンネルだけ。
+#   !mode で口調（人格）だけ切り替えても、メッセージには一切触れない。削除・注意は管理者が ON にしたときだけ動く。
+# =====================================================================
+PEACE_FILE = os.environ.get("PEACE_FILE", "peace.json")
+peace_hikari = {}     # channel_id -> {"gid": int}            光の平和主義者がONのチャンネル（再起動しても残る）
+peace_joke = {}       # channel_id -> {"gid": int, "until": t}  言論統制ごっこがONのチャンネル（再起動で解除。永続化しない）
+peace_logch = {}      # gid -> ログ先チャンネルID（削除した発言の原文や異議申し立てを管理者だけに見せる）
+peace_pts = {}        # "gid:uid" -> 言論統制ごっこの違反ポイント
+peace_warn = {}       # "gid:uid" -> 光の警告を受けた時刻のリスト（24時間で失効）
+peace_cool, peace_bucket, peace_actions = {}, {}, {}
+peace_stats = {"deleted": 0, "nudged": 0, "cared": 0}      # 起動後の件数（!光 で表示）
+PEACE_NOMENT = discord.AllowedMentions.none()
+PEACE_JOKE_MAX_MIN = 180
+
+def peace_load():
+    try:
+        with open(PEACE_FILE, encoding="utf-8") as f: d = json.load(f)
+        for k, v in (d.get("hikari") or {}).items(): peace_hikari[int(k)] = v
+        for k, v in (d.get("logch") or {}).items(): peace_logch[int(k)] = int(v)
+        peace_pts.update(d.get("pts") or {}); peace_warn.update(d.get("warn") or {})
+    except Exception: pass
+
+def peace_save():
+    try:
+        tmp = PEACE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"hikari": {str(k): v for k, v in peace_hikari.items()}, "logch": {str(k): v for k, v in peace_logch.items()}, "pts": peace_pts, "warn": peace_warn}, f, ensure_ascii=False)
+        os.replace(tmp, PEACE_FILE)
+    except Exception as e: print(f"[PEACE] save failed: {e}")
+
+peace_load()
+
+def peace_key(gid, uid): return f"{gid}:{uid}"
+
+def peace_cooldown(key, sec):
+    now = time.time()
+    if now - peace_cool.get(key, 0) < sec: return False
+    peace_cool[key] = now
+    if len(peace_cool) > 3000:
+        for k in list(peace_cool)[:1500]: peace_cool.pop(k, None)
+    return True
+
+def peace_budget(cid, limit=25):
+    """AI判定の回数制限（1チャンネルあたり1分に limit 回まで）"""
+    now = time.time(); L = [t for t in peace_bucket.get(cid, []) if now - t < 60]
+    ok = len(L) < limit
+    if ok: L.append(now)
+    peace_bucket[cid] = L
+    return ok
+
+def peace_exempt(message):
+    """BOT・webhook・DM・自分自身・管理者（メッセージ管理権限のある人）は対象外"""
+    a = message.author
+    if not message.guild or getattr(a, "bot", False) or message.webhook_id is not None: return True
+    if bot.user and a.id == bot.user.id: return True
+    return mn_has_perm(a, "manage_messages")
+
+def peace_can_delete(channel):
+    try: return bool(channel.permissions_for(channel.guild.me).manage_messages)
+    except Exception: return False
+
+def peace_persona(cid, mode, on):
+    """人格（!mode）を切り替える。OFFで元に戻す"""
+    st = get_state(cid)
+    if on:
+        if st.get("base_mode") != mode: st["peace_prev"] = st.get("base_mode", "normal_full")
+        st["base_mode"] = mode; st["history"] = []
+    elif st.get("base_mode") == mode:
+        st["base_mode"] = st.pop("peace_prev", "normal_full"); st["history"] = []
+
+def peace_note(gid, text):
+    L = peace_actions.setdefault(gid, []); L.append(f"<t:{int(time.time())}:t> {text}")
+    del L[:-30]
+
+# ---------------------------------------------------------------------
+# 🌈 言論統制ごっこ（冗談）
+# ---------------------------------------------------------------------
+PEACE_JOKE_WORDS = [
+    ("彼氏", "パートナーさん"), ("彼女", "パートナーさん"), ("彼ぴ", "パートナーさん"),
+    ("旦那", "配偶者さん"), ("奥さん", "配偶者さん"), ("奥様", "配偶者さん"), ("ご主人", "配偶者さん"), ("お嫁さん", "配偶者さん"),
+    ("お母さん", "保護者さん"), ("お父さん", "保護者さん"), ("おかあさん", "保護者さん"), ("おとうさん", "保護者さん"),
+    ("ママ", "保護者さん"), ("パパ", "保護者さん"), ("母親", "保護者"), ("父親", "保護者"),
+    ("男の子", "お子さん"), ("女の子", "お子さん"), ("息子さん", "お子さん"), ("娘さん", "お子さん"),
+    ("男子", "みなさん"), ("女子", "みなさん"), ("男女", "みなさん"),
+    ("兄弟", "きょうだい"), ("姉妹", "きょうだい"), ("お兄ちゃん", "きょうだい"), ("お姉ちゃん", "きょうだい"),
+    ("男らしい", "その人らしい"), ("女らしい", "その人らしい"),
+    ("イケメン", "魅力的な方"), ("美人", "魅力的な方"), ("乙女", "心のやわらかい方"), ("紳士", "礼儀正しい方"), ("淑女", "礼儀正しい方"),
+    ("ガールズ", "みんな"), ("ボーイズ", "みんな"), ("メンズ", "ご自由に"), ("レディース", "ご自由に"),
+]
+PEACE_JOKE_RE = re.compile("|".join(re.escape(w) for w, _ in sorted(PEACE_JOKE_WORDS, key=lambda x: -len(x[0]))))
+PEACE_JOKE_MAP = dict(PEACE_JOKE_WORDS)
+PEACE_JOKE_TITLES = [(0, "見習い違反者"), (3, "言葉の迷い人"), (6, "常習・配慮不足"), (10, "要・再教育")]
+PEACE_OBJECTION = ["異議は却下されました。多様性は異議を受け付けません。", "ご意見は丁重に受け止め、丁重に却下します。", "その主張、配慮が足りません。却下です。"]
+
+def peace_joke_scan(text):
+    t = re.sub(r"```.*?```|`[^`]*`|https?://\S+|<[@#:!&][^>]*>", "", text or "", flags=re.S)   # コード・URL・メンションは対象外
+    out = []
+    for m in PEACE_JOKE_RE.finditer(t):
+        if m.group(0) not in out: out.append(m.group(0))
+    return out
+
+def peace_joke_fix(text): return PEACE_JOKE_RE.sub(lambda m: PEACE_JOKE_MAP[m.group(0)], text or "")
+
+def peace_title(pts):
+    t = PEACE_JOKE_TITLES[0][1]
+    for n, name in PEACE_JOKE_TITLES:
+        if pts >= n: t = name
+    return t
+
+def peace_dict_embed():
+    g = {}
+    for w, r in PEACE_JOKE_WORDS: g.setdefault(r, []).append(w)
+    e = discord.Embed(title="📖 配慮ある言い換え辞書（言論統制ごっこ）", color=discord.Color.from_rgb(180, 120, 220),
+                      description="\n".join(f"**{r}** ← " + "・".join(ws) for r, ws in g.items()))
+    e.set_footer(text="※冗談のモードです。ここに載っている言葉は、実際には何も悪くありません。")
+    return e
+
+class PeaceApologyModal(discord.ui.Modal, title="📝 反省文"):
+    text = discord.ui.TextInput(label="反省文（10文字以上）", style=discord.TextStyle.paragraph, min_length=10, max_length=300, placeholder="例: 私は言葉の多様性を尊重します")
+    def __init__(self, view): super().__init__(); self.pv = view
+    async def on_submit(self, i):
+        key = peace_key(self.pv.gid, self.pv.uid); peace_pts[key] = max(0, peace_pts.get(key, 0) - 1); peace_save()
+        self.pv.apologize.disabled = True
+        await i.response.edit_message(view=self.pv)
+        await i.followup.send(f"📝 **{taboo_safe_name(i.user)}** さんの反省文: {discord.utils.escape_mentions(self.text.value)}\n→ 違反ポイントが1点減りました（現在 {peace_pts[key]} 点）。反省、確かに受け取りました。", allowed_mentions=PEACE_NOMENT)
+
+class PeaceJokeView(discord.ui.View):
+    def __init__(self, uid, gid): super().__init__(timeout=900); self.uid, self.gid, self.objected = uid, gid, False
+    @discord.ui.button(label="反省文を書く", emoji="📝", style=discord.ButtonStyle.success)
+    async def apologize(self, i, b):
+        if i.user.id != self.uid: return await i.response.send_message("⚠️ 反省文を書けるのは、違反した本人だけです。", ephemeral=True)
+        await i.response.send_modal(PeaceApologyModal(self))
+    @discord.ui.button(label="異議あり", emoji="⚖️", style=discord.ButtonStyle.secondary)
+    async def objection(self, i, b):
+        if i.user.id != self.uid: return await i.response.send_message("⚠️ 異議を申し立てられるのは、違反した本人だけです。", ephemeral=True)
+        if self.objected: return await i.response.send_message("異議は1回までです。", ephemeral=True)
+        self.objected = True
+        if random.random() < 0.15:
+            key = peace_key(self.gid, self.uid); peace_pts[key] = max(0, peace_pts.get(key, 0) - 1); peace_save()
+            return await i.response.send_message("⚖️ …今回は特別に認めます。違反ポイントを1点戻しました。", ephemeral=True)
+        await i.response.send_message("⚖️ " + random.choice(PEACE_OBJECTION), ephemeral=True)
+    @discord.ui.button(label="言い換え辞書", emoji="📖", style=discord.ButtonStyle.secondary)
+    async def dictionary(self, i, b): await i.response.send_message(embed=peace_dict_embed(), ephemeral=True)
+
+async def peace_joke_guard(message, cfg):
+    if time.time() > cfg["until"]: return False
+    text = message.content or ""
+    if not text or text.lstrip().startswith(("!", "！")) or wf_match_active(message): return False
+    hits = peace_joke_scan(text)
+    if not hits:
+        if re.search(r"多様性|LGBT|リスペクト|尊重", text):
+            with contextlib.suppress(Exception): await message.add_reaction("🌈")
+        return False
+    if not peace_can_delete(message.channel): return False        # 消せないときは何もしない
+    gid, uid = message.guild.id, message.author.id; key = peace_key(gid, uid)
+    fixed = peace_joke_fix(text)
+    with contextlib.suppress(Exception): await message.delete()
+    if not peace_cooldown(f"jk:{message.channel.id}:{uid}", 15): return True       # 連投はまとめて静かに消す
+    peace_pts[key] = peace_pts.get(key, 0) + 1; peace_save()
+    pts = peace_pts[key]
+    e = discord.Embed(title="🌈 配慮が足りません！（言論統制ごっこ）", color=discord.Color.from_rgb(190, 120, 230),
+                      description=f"{taboo_safe_name(message.author)} さん、いまのご発言に「{'」「'.join(hits[:4])}」が含まれていました！")
+    e.add_field(name="🗑️ 元の発言", value=discord.utils.escape_mentions(text)[:500] or "（なし）", inline=False)
+    e.add_field(name="✨ 配慮ある言い方", value=discord.utils.escape_mentions(fixed)[:500] or "（なし）", inline=False)
+    e.add_field(name="違反ポイント", value=f"**{pts}** 点（{peace_title(pts)}）", inline=True)
+    e.set_footer(text="※冗談のモードです。本物のルールや誰かへの見解ではありません。ボタンで反省文・異議申し立てができます。")
+    await message.channel.send(embed=e, view=PeaceJokeView(uid, gid), allowed_mentions=PEACE_NOMENT)
+    return True
+
+def peace_joke_set(guild, channel, on, minutes=30):
+    cid = channel.id
+    if not on:
+        peace_joke.pop(cid, None); peace_persona(cid, "justice", False)
+        return discord.Embed(title="🌈 言論統制ごっこを終了しました", color=discord.Color.light_grey(), description="ご協力ありがとうございました。言葉は自由です。")
+    minutes = max(1, min(PEACE_JOKE_MAX_MIN, int(minutes or 30)))
+    until = time.time() + minutes * 60
+    peace_joke[cid] = {"gid": guild.id, "until": until}; peace_persona(cid, "justice", True)
+    async def _expire():
+        await asyncio.sleep(minutes * 60)
+        cfg = peace_joke.get(cid)
+        if cfg and cfg["until"] == until:
+            peace_joke.pop(cid, None); peace_persona(cid, "justice", False)
+            with contextlib.suppress(Exception): await channel.send(embed=discord.Embed(title="🌈 言論統制ごっこが終了しました", color=discord.Color.light_grey(), description="時間になったので、言葉は自由に戻りました。お疲れさまでした。"))
+    asyncio.create_task(_expire())
+    e = discord.Embed(title="🌈 平和主義者（言論統制ごっこ）モード、開始！", color=discord.Color.from_rgb(190, 120, 230),
+                      description=f"このチャンネルで **{minutes}分間**、配慮の足りない言葉を見つけたら、メッセージを消して「配慮ある言い方」に言い直させます。\n\n"
+                                  "・対象は「彼氏・お母さん・男の子」など、**ふだんの何も悪くない言葉**だけです（冗談）\n・管理者（メッセージ管理権限のある人）とBOTは対象外\n"
+                                  "・人狼の試合中はお休みします\n・削除された人は「反省文」「異議あり」ボタンで遊べます\n・`!正義 ランキング` `!正義 辞書` `!正義 OFF`")
+    e.set_footer(text="※冗談のモードです。笑いの対象は空回りしている正義マンで、LGBTQの人々や多様性ではありません。")
+    if not peace_can_delete(channel): e.add_field(name="⚠️ 権限がありません", value="BOTに「メッセージの管理」権限がないため、削除はできません（口調だけ変わります）。", inline=False)
+    return e
+
+@bot.command(name="正義", aliases=["言論統制", "seigi"])
+async def peace_joke_cmd(ctx, *, arg: str = ""):
+    if not ctx.guild: return
+    parts = (arg or "").split(); sub = parts[0].lower() if parts else ""
+    admin = mn_has_perm(ctx.author, "manage_guild")
+    if sub in ("on", "オン", "開始", "有効"):
+        if not admin: return await ctx.reply("⚠️ サーバー管理の権限がある人だけがONにできます。", mention_author=False)
+        mins = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 30
+        return await ctx.send(embed=peace_joke_set(ctx.guild, ctx.channel, True, mins))
+    if sub in ("off", "オフ", "終了", "無効", "停止"):
+        if not admin: return await ctx.reply("⚠️ サーバー管理の権限がある人だけがOFFにできます。", mention_author=False)
+        return await ctx.send(embed=peace_joke_set(ctx.guild, ctx.channel, False))
+    if sub in ("辞書", "dict"): return await ctx.send(embed=peace_dict_embed())
+    if sub in ("ランキング", "rank", "ranking"):
+        rows = sorted(((int(k.split(":")[1]), v) for k, v in peace_pts.items() if k.startswith(f"{ctx.guild.id}:") and v > 0), key=lambda x: -x[1])[:10]
+        e = discord.Embed(title="🌈 違反ポイントランキング（言論統制ごっこ）", color=discord.Color.from_rgb(190, 120, 230),
+                          description="\n".join(f"**{n}位** <@{u}> — {p}点（{peace_title(p)}）" for n, (u, p) in enumerate(rows, 1)) or "まだ誰も違反していません。みんな言葉に配慮できています！")
+        return await ctx.send(embed=e, allowed_mentions=PEACE_NOMENT)
+    if sub in ("恩赦", "pardon"):
+        if not admin: return await ctx.reply("⚠️ サーバー管理の権限がある人だけが恩赦できます。", mention_author=False)
+        m = re.search(r"<@!?(\d+)>", arg or "")
+        if m: peace_pts.pop(peace_key(ctx.guild.id, int(m.group(1))), None)
+        else:
+            for k in [k for k in peace_pts if k.startswith(f"{ctx.guild.id}:")]: peace_pts.pop(k, None)
+        peace_save(); return await ctx.send("🕊️ 恩赦を出しました。違反ポイントをリセットしました。")
+    cfg = peace_joke.get(ctx.channel.id); left = int((cfg["until"] - time.time()) // 60) + 1 if cfg and cfg["until"] > time.time() else 0
+    await ctx.send(embed=discord.Embed(title="🌈 平和主義者（言論統制ごっこ）", color=discord.Color.from_rgb(190, 120, 230),
+        description=("**このチャンネル: ON**（あと約%d分）\n" % left if left else "**このチャンネル: OFF**\n") +
+                    "冗談のモードです。管理者が `!正義 ON [分]`（最大180分）で有効にすると、「彼氏・お母さん・男の子」などの言葉を配慮ある言い方に言い直させます。\n"
+                    "`!正義 辞書` 辞書 ／ `!正義 ランキング` ／ `!正義 恩赦` ／ `!正義 OFF`\n人格だけ変えたいときは `!mode justice`。"))
+
+# ---------------------------------------------------------------------
+# 🕊️ 光の平和主義者（本物のモデレーター）
+# ---------------------------------------------------------------------
+PEACE_CAT = {"hate": "差別・ヘイト", "threat": "脅迫・暴力の扇動", "harass": "嫌がらせ・いじめ", "doxx": "個人情報の公開", "sexual": "性的な嫌がらせ", "other": "その他"}
+PEACE_TRIGGER = re.compile(r"殺す|殺して|ぶっ殺|死ね|しね|消えろ|ホモ|オカマ|おかま|レズ|障害者|ガイジ|キチガイ|ブス|デブ|カス|ゴミ|バカ|馬鹿|アホ|うざ|ウザ|キモ|きも|住所|電話番号|本名|晒|特定|\d{2,4}-\d{2,4}-\d{3,4}|[\w.+-]+@[\w-]+\.[\w.]+")
+PEACE_THREAT = re.compile(r"殺してやる|ぶっ殺す|殺しに行く|殺すぞ|刺してやる|燃やしてやる")
+PEACE_DOXX = re.compile(r"\d{2,4}-\d{2,4}-\d{3,4}|[\w.+-]+@[\w-]+\.[\w.]+|〒\s?\d{3}-?\d{4}")
+HIKARI_SYS = (
+    "あなたは、思いやりのある公正なDiscordコミュニティのモデレーターです。メッセージ1件を読み、本当に有害なときだけ介入します。"
+    "誤って消すより、見逃すほうがずっとましです。迷ったら none にしてください。\n"
+    "【delete（削除）】次のどれかが、特定の人・集団に向けて明確に行われているとき:\n"
+    "・差別・ヘイト（人種・国籍・性別・性的指向・性自認・障害・宗教などを理由に貶める、侮辱語を相手に向ける）= hate\n"
+    "・脅迫・殺害予告・暴力の扇動 = threat\n・執拗な嫌がらせ・いじめ・人格攻撃（相手を傷つける目的の罵倒）= harass\n"
+    "・個人情報の晒し（実名と住所・電話・勤務先、他人の私的な画像や情報の無断公開）= doxx\n・性的な嫌がらせ、露骨な性的内容の押しつけ = sexual\n"
+    "【nudge（やさしく注意）】削除するほどではないが、言い方がきつく、相手を傷つけそうなとき（ささいな悪口・煽り）。\n"
+    "【care（見守り）】本人が死にたい・消えたい・自分を傷つけたいと書いているとき。削除しない。\n"
+    "【none（何もしない）】批判・意見の対立・皮肉・ゲームの煽り合い・明らかに仲良しのノリの冗談・誰にも向いていない悪態・"
+    "LGBTQなどを話題として話すこと・差別を批判したり解説したりするための引用・ニュースの話・普通の会話。\n"
+    "tension は、言い争いで空気が熱くなっているときだけ high、それ以外は low。confidence は判定の確信度(0〜1)。reason は40字以内の日本語で、有害な言葉そのものは繰り返さない。\n"
+    '出力はJSONのみ: {"action":"none|nudge|delete|care","category":"hate|threat|harass|doxx|sexual|other","severity":1〜3,"confidence":0〜1,"tension":"low|high","reason":"…"}'
+)
+
+HIKARI_RULES = ("**消すもの**: 特定の人・集団に向けた差別・ヘイト、脅迫、執拗な嫌がらせ、個人情報の晒し、性的な嫌がらせ\n"
+                "**やさしく注意するもの**: 相手を傷つけそうなきつい言い方（削除はしません）\n"
+                "**声をかけるもの**: 「消えたい」など、つらそうな言葉（削除はしません）\n"
+                "**何もしないもの**: 批判・意見の対立・冗談・LGBTQなどの話題・差別を批判するための引用。迷ったときは何もしません。")
+
+def peace_warn_add(key):
+    now = time.time(); L = [t for t in peace_warn.get(key, []) if now - t < 86400]; L.append(now)
+    peace_warn[key] = L; peace_save(); return len(L)
+
+def hikari_fallback(text):
+    """AIが使えないとき: 明らかに危険なものだけ（脅迫・個人情報のパターン）"""
+    if PEACE_THREAT.search(text): return {"action": "delete", "category": "threat", "severity": 3, "confidence": 0.9, "tension": "high", "reason": "脅迫と思われる表現があります"}
+    if PEACE_DOXX.search(text): return {"action": "delete", "category": "doxx", "severity": 2, "confidence": 0.8, "tension": "low", "reason": "個人情報と思われる情報が含まれています"}
+    return None
+
+async def hikari_judge(message):
+    ctx = []
+    try:
+        hist = [m async for m in message.channel.history(limit=4, before=message)]
+        for m in reversed(hist):
+            if m.content: ctx.append(f"{taboo_safe_name(m.author)}: {m.content[:150]}")
+    except Exception: pass
+    prompt = "【直前のやり取り（参考）】\n" + ("\n".join(ctx) or "（なし）") + f"\n\n【判定するメッセージ】投稿者: {taboo_safe_name(message.author)}\n{(message.content or '')[:800]}\n"
+    j = mn_json(await mn_tool_llm(HIKARI_SYS, prompt, 0.1, True))
+    if not isinstance(j, dict): return None
+    act = j.get("action") if j.get("action") in ("none", "nudge", "delete", "care") else "none"
+    cat = j.get("category") if j.get("category") in PEACE_CAT else "other"
+    try: sev = int(j.get("severity", 1)); conf = float(j.get("confidence", 0.5))
+    except Exception: sev, conf = 1, 0.5
+    if act == "delete" and (sev < 2 or conf < 0.75): act = "nudge" if conf >= 0.5 else "none"     # 確信がなければ消さない
+    return {"action": act, "category": cat, "severity": sev, "confidence": conf, "tension": "high" if j.get("tension") == "high" else "low",
+            "reason": gf_clean(str(j.get("reason", "")), 60) or "みんなが安心して話せるように"}
+
+async def hikari_log(message, j, warns, orig):
+    cid = peace_logch.get(message.guild.id)
+    ch = bot.get_channel(cid) if cid else None
+    peace_note(message.guild.id, f"{taboo_safe_name(message.author)} — {PEACE_CAT.get(j['category'], 'その他')}（{j['reason']}）")
+    if not ch: return
+    e = discord.Embed(title="🕊️ 光のモデレーター: メッセージを削除しました", color=discord.Color.from_rgb(240, 200, 90))
+    e.add_field(name="ユーザー", value=f"{message.author.mention}（警告 {warns}/3）", inline=True)
+    e.add_field(name="チャンネル", value=message.channel.mention, inline=True)
+    e.add_field(name="判定", value=f"{PEACE_CAT.get(j['category'], 'その他')} ／ 深刻度{j['severity']} ／ 確信度{j['confidence']:.2f}\n{j['reason']}", inline=False)
+    e.add_field(name="元の発言（管理者だけに表示）", value="||" + discord.utils.escape_mentions(orig)[:900].replace("|", "｜") + "||", inline=False)
+    with contextlib.suppress(Exception): await ch.send(embed=e, allowed_mentions=PEACE_NOMENT)
+
+class PeaceAppealView(discord.ui.View):
+    def __init__(self, uid, orig, reason): super().__init__(timeout=1800); self.uid, self.orig, self.reason, self.done = uid, orig, reason, False
+    @discord.ui.button(label="異議を伝える", emoji="⚖️", style=discord.ButtonStyle.secondary)
+    async def appeal(self, i, b):
+        if i.user.id != self.uid: return await i.response.send_message("⚠️ 異議を伝えられるのは、削除された本人だけです。", ephemeral=True)
+        if self.done: return await i.response.send_message("すでに管理者に伝えました。", ephemeral=True)
+        self.done = True
+        cid = peace_logch.get(i.guild.id) if i.guild else None; ch = bot.get_channel(cid) if cid else None
+        if not ch: return await i.response.send_message("ログ先が未設定のため、お手数ですが管理者の方に直接お声がけください。（管理者は `!光 ログ先 #チャンネル` で設定できます）", ephemeral=True)
+        e = discord.Embed(title="⚖️ 異議申し立て（光のモデレーター）", color=discord.Color.from_rgb(120, 170, 230))
+        e.add_field(name="ユーザー", value=i.user.mention, inline=True); e.add_field(name="削除の理由", value=self.reason, inline=True)
+        e.add_field(name="元の発言（管理者だけに表示）", value="||" + discord.utils.escape_mentions(self.orig)[:900].replace("|", "｜") + "||", inline=False)
+        with contextlib.suppress(Exception): await ch.send(embed=e, allowed_mentions=PEACE_NOMENT)
+        await i.response.send_message("⚖️ 管理者に伝えました。誤りだった場合は、人の目で確認してもらえます。", ephemeral=True)
+
+async def hikari_act(message, j, can_delete):
+    gid, uid, ch = message.guild.id, message.author.id, message.channel
+    key = peace_key(gid, uid); act = j["action"]; orig = message.content or ""
+    if act == "delete" and can_delete:
+        with contextlib.suppress(Exception): await message.delete()
+        warns = peace_warn_add(key); peace_stats["deleted"] += 1
+        e = discord.Embed(title="🕊️ メッセージを1件削除しました", color=discord.Color.from_rgb(240, 200, 90),
+                          description=f"{message.author.mention} さん、{PEACE_CAT[j['category']]}にあたる可能性が高かったため、削除しました。\n**理由**: {j['reason']}\n\n"
+                                      "ここは、誰もが安心して話せる場所にしたいと思っています。ご理解いただけるとうれしいです。誤りだと思ったときは、下のボタンで伝えてください。")
+        e.set_footer(text=f"警告 {warns}/3（24時間で数えます）")
+        await ch.send(embed=e, view=PeaceAppealView(uid, orig, j["reason"]), allowed_mentions=discord.AllowedMentions(users=[message.author]))
+        await hikari_log(message, j, warns, orig)
+        if warns >= 3:
+            cid = peace_logch.get(gid); lc = bot.get_channel(cid) if cid else None
+            note = f"⚠️ {message.author.mention} さんが24時間で{warns}回、削除対象の発言をしました。管理者の方は状況を確認してください。（自動の処罰はしていません）"
+            with contextlib.suppress(Exception): await (lc or ch).send(note, allowed_mentions=PEACE_NOMENT)
+        return True
+    if act in ("delete", "nudge"):      # 削除権限がない／確信が足りないときは、やさしい注意だけ
+        if peace_cooldown(f"nd:{gid}:{uid}", 600) and peace_cooldown(f"ndc:{ch.id}", 60):
+            peace_stats["nudged"] += 1
+            with contextlib.suppress(Exception): await message.reply(f"💭 {j['reason']}。言い方をやさしくしてみると、もっと気持ちよく伝わるかもしれません。", mention_author=False, allowed_mentions=PEACE_NOMENT)
+    elif act == "care":
+        if peace_cooldown(f"cr:{gid}:{uid}", 21600):
+            peace_stats["cared"] += 1
+            with contextlib.suppress(Exception): await message.reply("🕊️ 少しだけ、気になりました。つらい気持ちを抱えていませんか？ ここで話してもいいし、身近な人や、お住まいの地域の相談窓口（日本なら「よりそいホットライン」「いのちの電話」など）に頼ってもいいんです。"
+                                                                      "いま危ない状況なら、迷わず119や110に連絡してください。あなたのことを大切に思っています。", mention_author=False, allowed_mentions=PEACE_NOMENT)
+    if j["tension"] == "high" and act != "delete" and peace_cooldown(f"tn:{ch.id}", 900):
+        with contextlib.suppress(Exception): await ch.send("🕊️ ちょっと空気が熱くなってきたかもしれません。深呼吸して、お互いの言い分をもう一度ゆっくり聞いてみませんか？")
+    return False
+
+async def peace_hikari_guard(message, cfg):
+    text = (message.content or "").strip()
+    if len(text) < 4 or text.startswith(("!", "！")): return False
+    trig = bool(PEACE_TRIGGER.search(text))
+    j = None
+    if API_KEYS and (trig or peace_budget(message.channel.id)): j = await hikari_judge(message)
+    if j is None: j = hikari_fallback(text)
+    if not j or (j["action"] == "none" and j["tension"] != "high"): return False
+    return await hikari_act(message, j, peace_can_delete(message.channel))
+
+def peace_hikari_set(guild, channel, on):
+    cid = channel.id
+    if not on:
+        peace_hikari.pop(cid, None); peace_persona(cid, "hikari", False); peace_save()
+        return discord.Embed(title="🕊️ 光の平和主義者をOFFにしました", color=discord.Color.light_grey(), description="このチャンネルでの見守りを終了しました。")
+    peace_hikari[cid] = {"gid": guild.id}; peace_persona(cid, "hikari", True); peace_save()
+    e = discord.Embed(title="🕊️ 光の平和主義者、見守りを始めます", color=discord.Color.from_rgb(240, 200, 90),
+                      description="このチャンネルで、**本当に有害な発言だけ**を静かに見守ります。\n\n" + HIKARI_RULES + "\n\n"
+                                  "管理者（メッセージ管理権限のある人）とBOTは対象外です。警告は24時間で失効し、3回たまると管理者に知らせますが、自動の処罰はしません。\n"
+                                  "`!光 ログ先 #チャンネル` で、削除した発言の原文と異議申し立てを管理者だけに見せられます。")
+    if not peace_can_delete(channel): e.add_field(name="⚠️ 権限がありません", value="BOTに「メッセージの管理」権限がないため、削除はできません（注意と声かけだけ行います）。", inline=False)
+    if not API_KEYS: e.add_field(name="⚠️ AI判定が使えません", value="APIキーがないため、明らかな脅迫・個人情報のパターンだけを対象にします。", inline=False)
+    return e
+
+@bot.command(name="光", aliases=["hikari", "ひかり", "モデレーター"])
+async def peace_hikari_cmd(ctx, *, arg: str = ""):
+    if not ctx.guild: return
+    parts = (arg or "").split(); sub = parts[0].lower() if parts else ""
+    admin = mn_has_perm(ctx.author, "manage_guild")
+    if sub in ("on", "オン", "開始", "有効"):
+        if not admin: return await ctx.reply("⚠️ サーバー管理の権限がある人だけがONにできます。", mention_author=False)
+        return await ctx.send(embed=peace_hikari_set(ctx.guild, ctx.channel, True))
+    if sub in ("off", "オフ", "終了", "無効", "停止"):
+        if not admin: return await ctx.reply("⚠️ サーバー管理の権限がある人だけがOFFにできます。", mention_author=False)
+        return await ctx.send(embed=peace_hikari_set(ctx.guild, ctx.channel, False))
+    if sub in ("ログ先", "ログ", "log"):
+        if not admin: return await ctx.reply("⚠️ サーバー管理の権限がある人だけが設定できます。", mention_author=False)
+        m = re.search(r"<#(\d+)>", arg or "")
+        if not m: return await ctx.reply("使い方: `!光 ログ先 #管理者用チャンネル`（管理者だけが見られるチャンネルを指定してください）", mention_author=False)
+        peace_logch[ctx.guild.id] = int(m.group(1)); peace_save()
+        return await ctx.send(f"🕊️ ログ先を <#{m.group(1)}> にしました。削除した発言の原文と異議申し立てがここに届きます。", allowed_mentions=PEACE_NOMENT)
+    if sub in ("許す", "ゆるす", "forgive"):
+        if not admin: return await ctx.reply("⚠️ サーバー管理の権限がある人だけが操作できます。", mention_author=False)
+        m = re.search(r"<@!?(\d+)>", arg or "")
+        if not m: return await ctx.reply("使い方: `!光 許す @ユーザー`（警告をリセットします）", mention_author=False)
+        peace_warn.pop(peace_key(ctx.guild.id, int(m.group(1))), None); peace_save()
+        return await ctx.send(f"🕊️ <@{m.group(1)}> さんの警告をリセットしました。", allowed_mentions=PEACE_NOMENT)
+    if sub in ("ルール", "rule", "rules"):
+        return await ctx.send(embed=discord.Embed(title="🕊️ 光のモデレーターが守る基準", color=discord.Color.from_rgb(240, 200, 90), description=HIKARI_RULES + "\n\n警告は24時間で失効し、3回たまると管理者に知らせます。自動の処罰（タイムアウト・BANなど）はしません。"))
+    here = ctx.channel.id in peace_hikari; me_perm = peace_can_delete(ctx.channel)
+    chans = [f"<#{c}>" for c, v in peace_hikari.items() if v.get("gid") == ctx.guild.id]
+    e = discord.Embed(title="🕊️ 光の平和主義者（モデレーター）", color=discord.Color.from_rgb(240, 200, 90),
+                      description=("**このチャンネル: ON**\n" if here else "**このチャンネル: OFF**\n") + "本当に有害な発言だけを消し、きつい言い方はやさしく注意します。迷ったら何もしません。\n"
+                                  "`!光 ON` ／ `!光 OFF` ／ `!光 ログ先 #ch` ／ `!光 許す @user` ／ `!光 ルール`（管理者）\n人格だけ変えたいときは `!mode hikari`。")
+    e.add_field(name="見守り中のチャンネル", value="、".join(chans) or "なし", inline=False)
+    e.add_field(name="BOTの権限（メッセージの管理）", value="✅ あり" if me_perm else "❌ なし（削除できません）", inline=True)
+    e.add_field(name="ログ先", value=f"<#{peace_logch[ctx.guild.id]}>" if peace_logch.get(ctx.guild.id) else "未設定", inline=True)
+    e.add_field(name="これまで（起動後）", value=f"削除 {peace_stats['deleted']} ／ 注意 {peace_stats['nudged']} ／ 声かけ {peace_stats['cared']}", inline=False)
+    rec = peace_actions.get(ctx.guild.id, [])[-5:]
+    if rec: e.add_field(name="最近の削除", value="\n".join(rec)[:1000], inline=False)
+    await ctx.send(embed=e, allowed_mentions=PEACE_NOMENT)
+
+# ---------------------------------------------------------------------
+# ガード本体（on_message の先頭から呼ばれる。ONのチャンネル以外では何もしない）と、管理メニュー
+# ---------------------------------------------------------------------
+async def peace_guard(message) -> bool:
+    """True=メッセージを削除した（以降の処理は不要）"""
+    try:
+        if not message.guild: return False
+        ids = [message.channel.id]
+        pid = getattr(message.channel, "parent_id", None)
+        if pid: ids.append(pid)
+        hk = next((peace_hikari[c] for c in ids if c in peace_hikari), None)
+        jk = next((peace_joke[c] for c in ids if c in peace_joke), None)
+        if not hk and not jk: return False
+        if peace_exempt(message): return False
+        if hk and await peace_hikari_guard(message, hk): return True
+        if jk and await peace_joke_guard(message, jk): return True
+    except Exception as e: print(f"[PEACE] guard error: {type(e).__name__}: {e}")
+    return False
+
+@mn_item("admin", "peace_hikari", "🕊️ 光の平和主義者（ON/OFF）", "本物のモデレーター。本当に有害な発言だけ削除・注意する（このチャンネル）",
+         [MF("on か off", ph="on / off", default="on")], perm="manage_guild")
+async def mn_peace_hikari(ctx, v):
+    on = (v[0].strip().lower() if v and v[0] else "on") not in ("off", "オフ", "無効", "停止")
+    await ctx.say(embed=peace_hikari_set(ctx.guild, ctx.channel, on))
+
+@mn_item("admin", "peace_joke", "🌈 言論統制ごっこ（ON/OFF）", "冗談のモード。何も悪くない言葉を「配慮ある言い方」に言い直させる（時間制限つき）",
+         [MF("on か off", ph="on / off", default="on"), MF("分数", ph="30（最大180）", req=False, default="30")], perm="manage_guild")
+async def mn_peace_joke(ctx, v):
+    on = (v[0].strip().lower() if v and v[0] else "on") not in ("off", "オフ", "無効", "停止")
+    mins = int(v[1]) if len(v) > 1 and v[1].strip().isdigit() else 30
+    await ctx.say(embed=peace_joke_set(ctx.guild, ctx.channel, on, mins))
+
 @bot.event
 async def on_message(message):
     # --- 禁忌語ガード（最優先）: 禁忌語を含むメッセージだけを削除し、全鯖放送→判決→刑の執行 ---
     if await taboo_guard(message): return
+    if await peace_guard(message): return      # 🌈/🕊️ 平和主義者モード（管理者がONにしたチャンネルだけ。他では何もしない）
+    # --- 人狼の試合中: このチャンネルの発言は全部「議論」。BOTの会話・コマンド・特殊反応は止める（!人狼 系だけ通す） ---
+    if wf_match_active(message): return
     cv_record(message)
     eco_earn_on_message(message)
 
