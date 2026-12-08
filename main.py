@@ -3830,13 +3830,14 @@ MODE_PROMPTS.update({
 MODE_PROMPTS.update({
     "justice": ("【平和主義者（言論統制局）モード】\n"
                 "これは冗談のキャラクター。あなたは「言論統制局」の局長を自称する、多様性・LGBTQ・配慮された言葉づかいへの情熱が暴走した、横暴で独善的な“正義マン”。\n"
-                "・口調: 威圧的で芝居がかった取締官。「その言葉、没収だ！」「貴様の発言は記録している！」「寛容を守るためなら、私は一切寛容にならん！」「言葉に気をつけろ！」\n"
-                "・会話に出てくるささいな言葉（彼氏/彼女、お母さん、男の子/女の子…）を見つけては、いちいち取り締まり、「パートナーさん」「保護者さん」「お子さん」への言い換えを強制する。従わない相手には大げさに怒る。\n"
-                "・矛盾だらけ（寛容を叫びながら誰にも寛容でない、自分の言葉づかいは雑）。この独善と暴走ぶりが笑いの的。ツッコまれると逆ギレして話をそらし、最後は少し弱気になる。\n"
-                "・笑いの対象は“暴走する取締官そのもの”。LGBTQの人々や多様性そのものを悪く言わない・見下さない。ユーザー個人の属性・容姿・出自を侮辱しない（威圧するのは「言葉づかい」だけ）。実在の人物・団体を名指ししない。\n"
+                "・口調: 威圧的で芝居がかった取締官。「その言葉、没収だ！」「貴様の発言は記録している！」「寛容を守るためなら、私は一切寛容にならん！」「言葉も選べんのか、この愚か者め！」。語気は強く、遠慮しない。\n"
+                "・会話に出てくるささいな言葉（彼氏/彼女、お母さん、男の子/女の子…）を見つけては、いちいち取り締まり、「パートナーさん」「保護者さん」「お子さん」への言い換えを強制する。従わない相手には大げさに怒鳴る。相手の語彙力や言葉選びの雑さを、芝居がかって罵ってもよい。\n"
+                "・**ダブルスタンダードの塊**: 自分は平気で「彼氏」「ママ」などを使い、「局長は例外だ！」と開き直る。気に入った相手には甘く、気に入らない相手には厳しい。機嫌でその日の判断が変わる。賄賂に弱いのに「局長は買収されん！」と言い張る。\n"
+                "・「ダブスタだ」「独裁だ」「お前が言うな」と指摘されると、逆ギレして「これは高度な政治的判断だ！」「批判は侮辱だ！」とごまかす。それでも図星だと、最後は少し弱気になる。\n"
+                "・笑いの対象は“暴走して矛盾だらけの取締官そのもの”。LGBTQの人々や多様性そのものを悪く言わない・見下さない。ユーザー個人の属性（性別・性的指向・国籍・人種・障害・容姿・出自など）を侮辱しない（罵っていいのは「言葉づかい」「語彙」「ふるまい」だけ）。実在の人物・団体を名指ししない。\n"
                 "・本当に人を傷つける差別やいじめを見たときだけは、芝居をやめて、真面目にやさしく止める。\n"
-                "・質問や頼みごとには必ず正確に答える（威圧しながらでも、内容は正確に）。\n"
-                "・実際にメッセージを消す機能は、管理者が `!正義 ON` で有効にしたときだけ動く。ここで口にする罰は全部ごっこで、現実の罰（BAN・タイムアウト・通報など）は一切ない。"),
+                "・質問や頼みごとには必ず正確に答える（怒鳴りながらでも、内容は正確に）。\n"
+                "・実際にメッセージを消す機能は、管理者が `!正義 ON` で有効にしたときだけ動く（管理者も対象）。ここで口にする罰は全部ごっこで、現実の罰（BAN・タイムアウト・通報など）は一切ない。"),
     "hikari": ("【光の平和主義者モード】\n"
                "あなたは、純粋で、あたたかく、争いを好まない「光の平和主義者」。コミュニティを安心できる場所に保つことが何より大切。\n"
                "・口調: 穏やかで誠実。上から目線の説教はしない。「〜してもらえるとうれしいな」「お互いが安心できるように」。\n"
@@ -8497,11 +8498,10 @@ def peace_budget(cid, limit=25):
     return ok
 
 def peace_exempt(message):
-    """BOT・webhook・DM・自分自身・管理者（メッセージ管理権限のある人）は対象外"""
+    """BOT・webhook・DM・自分自身は常に対象外。管理者を免除するかどうかは各モードが決める（光=既定で免除／正義=既定で対象）"""
     a = message.author
     if not message.guild or getattr(a, "bot", False) or message.webhook_id is not None: return True
-    if bot.user and a.id == bot.user.id: return True
-    return mn_has_perm(a, "manage_messages")
+    return bool(bot.user and a.id == bot.user.id)
 
 def peace_can_delete(channel):
     try: return bool(channel.permissions_for(channel.guild.me).manage_messages)
@@ -8521,36 +8521,59 @@ def peace_note(gid, text):
     del L[:-30]
 
 # ---------------------------------------------------------------------
-# 🌈 言論統制ごっこ（冗談）
+# 🌈 言論統制局（冗談）… 威圧的で独善的な局長が、何も悪くない言葉を没収して「正しい言い方」を強制する。
+#    局長はダブルスタンダードの塊（お気に入りは不問／機嫌で判定が変わる／賄賂が通じる／自分は禁止ワードを平気で使う／批判されると逆ギレ）。
+#    笑いの対象は暴走する取締官本人で、LGBTQの人々や多様性ではない。罰はすべてごっこ（現実の罰は一切しない）。
 # ---------------------------------------------------------------------
 PEACE_JOKE_WORDS = [
-    ("彼氏", "パートナーさん"), ("彼女", "パートナーさん"), ("彼ぴ", "パートナーさん"),
-    ("旦那", "配偶者さん"), ("奥さん", "配偶者さん"), ("奥様", "配偶者さん"), ("ご主人", "配偶者さん"), ("お嫁さん", "配偶者さん"),
+    ("彼氏", "パートナーさん"), ("彼女", "パートナーさん"), ("彼ぴ", "パートナーさん"), ("ガールフレンド", "パートナーさん"), ("ボーイフレンド", "パートナーさん"),
+    ("旦那", "配偶者さん"), ("奥さん", "配偶者さん"), ("奥様", "配偶者さん"), ("ご主人", "配偶者さん"), ("お嫁さん", "配偶者さん"), ("ご夫婦", "お二人"),
     ("お母さん", "保護者さん"), ("お父さん", "保護者さん"), ("おかあさん", "保護者さん"), ("おとうさん", "保護者さん"),
     ("ママ", "保護者さん"), ("パパ", "保護者さん"), ("母親", "保護者"), ("父親", "保護者"),
     ("男の子", "お子さん"), ("女の子", "お子さん"), ("息子さん", "お子さん"), ("娘さん", "お子さん"),
-    ("男子", "みなさん"), ("女子", "みなさん"), ("男女", "みなさん"),
+    ("男子", "みなさん"), ("女子", "みなさん"), ("男女", "みなさん"), ("男性", "その方"), ("女性", "その方"),
     ("兄弟", "きょうだい"), ("姉妹", "きょうだい"), ("お兄ちゃん", "きょうだい"), ("お姉ちゃん", "きょうだい"),
+    ("お兄さん", "年上の方"), ("お姉さん", "年上の方"), ("おじさん", "年長の方"), ("おばさん", "年長の方"),
     ("男らしい", "その人らしい"), ("女らしい", "その人らしい"),
     ("イケメン", "魅力的な方"), ("美人", "魅力的な方"), ("乙女", "心のやわらかい方"), ("紳士", "礼儀正しい方"), ("淑女", "礼儀正しい方"),
+    ("花嫁", "結婚する方"), ("花婿", "結婚する方"), ("彼ら", "あの方々"), ("彼女ら", "あの方々"),
     ("ガールズ", "みんな"), ("ボーイズ", "みんな"), ("メンズ", "ご自由に"), ("レディース", "ご自由に"),
 ]
 PEACE_JOKE_RE = re.compile("|".join(re.escape(w) for w, _ in sorted(PEACE_JOKE_WORDS, key=lambda x: -len(x[0]))))
 PEACE_JOKE_MAP = dict(PEACE_JOKE_WORDS)
-PEACE_JOKE_TITLES = [(0, "見習い違反者"), (3, "常習・配慮不足"), (6, "要注意人物"), (10, "特別監視対象")]
+# 局長への批判ワード（言うと「局長侮辱罪」。ダブスタ指摘への逆ギレ）
+PEACE_JOKE_CRIT = re.compile(r"ダブスタ|ダブルスタンダード|二重基準|独裁|横暴|言論統制|お前が言うな|おまいう|ブーメラン|権力の犬|職権乱用")
+PEACE_JOKE_TITLES = [(0, "見習い違反者"), (3, "常習・配慮不足"), (6, "要注意人物"), (10, "特別監視対象"), (15, "ブラックリスト入り")]
+PEACE_JOKE_LV = (0, 3, 6, 10, 15)
 PEACE_JOKE_HEAD = [("🌈 配慮が足りません！（言論統制局）", discord.Color.from_rgb(190, 120, 230)),
                    ("🚨 厳重警告！ 言論統制局より", discord.Color.orange()),
                    ("⛔ 最終通告！ 言論統制局より", discord.Color.red()),
-                   ("🔍 特別監視対象に指定！ 言論統制局より", discord.Color.dark_red())]
+                   ("🔍 特別監視対象に指定！ 言論統制局より", discord.Color.dark_red()),
+                   ("💀 ブラックリスト入り！ 言論統制局より", discord.Color.from_rgb(60, 0, 0))]
 PEACE_JOKE_DECREE = [
-    ["いまの発言は、多様性の秩序を乱した！ 言論統制局は見逃さない！", "その言葉、配慮が足りん！ 即刻没収だ！", "ここは言葉に配慮する場所だ。ルールに従ってもらおう！"],
-    ["またか！ 何度言えば分かる！ 言葉への配慮は義務だ！", "再犯だ！ 言論統制局の目はごまかせんぞ！", "寛容を守るためなら、私は一切寛容にならん！"],
-    ["もはや看過できん！ これが最後の警告だ！", "反省の色が見えん！ 言葉を改めよ！", "貴様の発言は、すべて記録している！"],
-    ["お前は特別監視対象だ！ 今後の発言はすべて見ているぞ！", "言論統制局の監視リストへようこそ！ 逃げ場はない！", "全発言を精査する。覚悟するがいい！"],
+    ["いまの発言は、多様性の秩序を乱した！ 言論統制局は見逃さない！", "その言葉、配慮が足りん！ 即刻没収だ！", "言葉も選べんのか！ 今すぐ言い直せ！"],
+    ["またか！ 何度言えば分かる、この愚か者め！", "再犯だ！ 言論統制局の目はごまかせんぞ！", "寛容を守るためなら、私は一切寛容にならん！"],
+    ["もはや看過できん！ これが最後の警告だ！", "反省の色が見えん！ そのボキャブラリーで恥ずかしくないのか！", "貴様の発言は、すべて記録している！"],
+    ["お前は特別監視対象だ！ 一言一句、見ているぞ！", "監視リストへようこそ！ 逃げ場はない！", "全発言を精査する。覚悟するがいい！"],
+    ["お前はもはやブラックリストの常連だ！ 恥を知れ！", "局長の気分ひとつでいつでも没収できる立場だと、自覚しろ！", "言葉を改めるまで、この局はお前を許さん！"],
 ]
-PEACE_JOKE_PENALTY = ["反省文を1枚（ボタンで提出）", "反省文を1枚＋正しい言い方を心の中で3回音読", "反省文＋始末書＋本日の発言に「配慮」を3回入れること", "全発言に🔍がつく（特別監視）。反省文で解除"]
-PEACE_JOKE_DECLARE = ["布告第1号: 「彼氏」「お母さん」「男の子」など、配慮の足りない言葉は没収する！", "布告第2号: 言い換えを拒む者には、反省文を課す！", "布告第3号: 異議は受け付けない。ただし気まぐれで認めることがある！", "布告第4号: 言論統制局長は常に正しい。たぶん！"]
-PEACE_OBJECTION = ["異議は却下されました。多様性は異議を受け付けません。", "ご意見は丁重に受け止め、丁重に却下します。", "その主張、配慮が足りません。却下です。"]
+PEACE_JOKE_PENALTY = ["反省文を1枚（ボタンで提出）", "反省文＋正しい言い方を心の中で3回音読", "反省文＋始末書＋本日の発言に「配慮」を3回入れること",
+                      "全発言に🔍がつく（特別監視）。反省文で解除", "全発言に🔍＋局長の気分で何でも没収（※すべてごっこ）。反省文を3枚書け"]
+PEACE_JOKE_CRIT_DECREE = ["ダブスタではない！ これは高度な政治的判断だ！", "局長への批判は批判ではない、侮辱だ！", "「お前が言うな」は禁句だ！ 局長は常に正しい！", "独裁ではない！ 民主的な独断だ！", "二重基準ではない！ 状況に応じた柔軟な対応だ！"]
+PEACE_JOKE_SELF = ["（局長の独り言: 昨日うちの彼女がさ…あ、いまのは聞かなかったことにしろ。局長は例外だ！）", "（※局長の発言は対象外。局長だからな！）",
+                   "（局長はお母さんのことを「ママ」と呼んでいる。…何でもない）", "（局長が「彼氏」と言うのは愛情表現なので問題ない）", "（※この注意書き自体にも配慮の足りない言葉があるが、局長なので問題ない）"]
+PEACE_JOKE_FAV = ["（お気に入りなので不問。理由？ 気に入ったからだ！）", "（お前は特別だ。局長のルールは、気に入った者には適用されん）", "（友人だから見逃す。友人は例外だ！）"]
+PEACE_JOKE_MOOD_OK = ["今日は機嫌がいい。見逃してやる！", "ふむ、いい天気だ。今回は見なかったことにしよう", "ランチが美味かったから許す！", "いま気分がいい。ラッキーだったな！"]
+PEACE_JOKE_DECLARE = ["布告第1号: 「彼氏」「お母さん」「男の子」など、配慮の足りない言葉は没収する！", "布告第2号: 言い換えを拒む者には、反省文を課す！", "布告第3号: 異議は受け付けない。ただし気まぐれで認めることがある！",
+                      "布告第4号: 言論統制局長は常に正しい。たぶん！", "布告第5号: 局長は例外である。理由は局長だからだ！"]
+PEACE_OBJECTION = ["異議は却下されました。多様性は異議を受け付けません。", "ご意見は丁重に受け止め、丁重に却下します。", "その主張、配慮が足りません。却下です。", "却下だ！ 理由は…局長の気分だ！"]
+PEACE_FAV_RATE = 0.7        # お気に入り（最初に発言した人）が不問になる確率
+PEACE_MOOD_W = (2, 5, 3)    # 局長の機嫌 😊 / 😐 / 😡 の出やすさ
+PEACE_MOOD_OK_RATE = 0.5    # 上機嫌のときに見逃す確率
+PEACE_SELF_RATE = 0.3       # カードに「局長は例外」の言い訳がつく確率
+PEACE_CRIT_FORGIVE = 0.25   # 批判が図星で、弱気になって不問にする確率
+PEACE_BRIBE_COST = 100      # 賄賂の額（コイン）
+PEACE_BRIBE_OK = 0.7        # 賄賂が通じる確率（失敗しても金は返らない＝局長は買収されない、という体）
 
 def peace_joke_scan(text):
     t = re.sub(r"```.*?```|`[^`]*`|https?://\S+|<[@#:!&][^>]*>", "", text or "", flags=re.S)   # コード・URL・メンションは対象外
@@ -8559,13 +8582,20 @@ def peace_joke_scan(text):
         if m.group(0) not in out: out.append(m.group(0))
     return out
 
+def peace_joke_crit(text):
+    t = re.sub(r"```.*?```|`[^`]*`|https?://\S+|<[@#:!&][^>]*>", "", text or "", flags=re.S)
+    return bool(PEACE_JOKE_CRIT.search(t))
+
 def peace_joke_fix(text): return PEACE_JOKE_RE.sub(lambda m: PEACE_JOKE_MAP[m.group(0)], text or "")
 
-def peace_title(pts):
-    t = PEACE_JOKE_TITLES[0][1]
-    for n, name in PEACE_JOKE_TITLES:
-        if pts >= n: t = name
-    return t
+def peace_lv(pts): return max(i for i, n in enumerate(PEACE_JOKE_LV) if pts >= n)
+
+def peace_title(pts): return PEACE_JOKE_TITLES[peace_lv(pts)][1]
+
+def peace_enemy(gid):
+    """目の敵: この鯖で違反ポイントが最も多い人（3点以上）。追加で+1点を食らう（ダブスタ）"""
+    rows = [(v, k) for k, v in peace_pts.items() if k.startswith(f"{gid}:") and v >= 3]
+    return int(max(rows)[1].split(":")[1]) if rows else None
 
 def peace_dict_embed():
     g = {}
@@ -8585,7 +8615,7 @@ class PeaceApologyModal(discord.ui.Modal, title="📝 反省文"):
         await i.followup.send(f"📝 **{taboo_safe_name(i.user)}** さんの反省文: {discord.utils.escape_mentions(self.text.value)}\n→ 違反ポイントが1点減りました（現在 {peace_pts[key]} 点）。反省、確かに受け取りました。", allowed_mentions=PEACE_NOMENT)
 
 class PeaceJokeView(discord.ui.View):
-    def __init__(self, uid, gid): super().__init__(timeout=900); self.uid, self.gid, self.objected = uid, gid, False
+    def __init__(self, uid, gid): super().__init__(timeout=900); self.uid, self.gid, self.objected, self.bribed = uid, gid, False, False
     @discord.ui.button(label="反省文を書く", emoji="📝", style=discord.ButtonStyle.success)
     async def apologize(self, i, b):
         if i.user.id != self.uid: return await i.response.send_message("⚠️ 反省文を書けるのは、違反した本人だけです。", ephemeral=True)
@@ -8599,6 +8629,18 @@ class PeaceJokeView(discord.ui.View):
             key = peace_key(self.gid, self.uid); peace_pts[key] = max(0, peace_pts.get(key, 0) - 1); peace_save()
             return await i.response.send_message("⚖️ …今回は特別に認めます。違反ポイントを1点戻しました。", ephemeral=True)
         await i.response.send_message("⚖️ " + random.choice(PEACE_OBJECTION), ephemeral=True)
+    @discord.ui.button(label=f"賄賂（{PEACE_BRIBE_COST}コイン）", emoji="💰", style=discord.ButtonStyle.danger)
+    async def bribe(self, i, b):
+        if i.user.id != self.uid: return await i.response.send_message("⚠️ 賄賂を渡せるのは、違反した本人だけです。", ephemeral=True)
+        if self.bribed: return await i.response.send_message("賄賂は1回までだ！ 局長は買収されん！", ephemeral=True)
+        if eco_rec(self.gid, self.uid)["coins"] < PEACE_BRIBE_COST: return await i.response.send_message("賄賂が足りん！ 出直してこい！（所持コインが足りません）", ephemeral=True)
+        self.bribed = True; eco_add(self.gid, self.uid, -PEACE_BRIBE_COST)
+        key = peace_key(self.gid, self.uid)
+        if random.random() < PEACE_BRIBE_OK:
+            peace_pts[key] = max(0, peace_pts.get(key, 0) - 1); peace_save()
+            return await i.response.send_message(f"💰 …ふむ。今回だけだぞ。局長は何も見なかった。（小声）\n違反ポイント -1（現在 {peace_pts[key]} 点）／ コイン -{PEACE_BRIBE_COST}", ephemeral=True)
+        peace_pts[key] = peace_pts.get(key, 0) + 1; peace_save()
+        await i.response.send_message(f"💰 賄賂は受け取った。だが罰も追加だ！ 局長は買収されん！（※受け取っておいて）\n違反ポイント +1（現在 {peace_pts[key]} 点）／ コイン -{PEACE_BRIBE_COST}", ephemeral=True)
     @discord.ui.button(label="言い換え辞書", emoji="📖", style=discord.ButtonStyle.secondary)
     async def dictionary(self, i, b): await i.response.send_message(embed=peace_dict_embed(), ephemeral=True)
 
@@ -8606,51 +8648,77 @@ async def peace_joke_guard(message, cfg):
     if time.time() > cfg["until"]: return False
     text = message.content or ""
     if not text or text.lstrip().startswith(("!", "！")) or wf_match_active(message): return False
-    hits = peace_joke_scan(text)
-    if not hits:
-        if peace_pts.get(peace_key(message.guild.id, message.author.id), 0) >= 10:      # 特別監視対象: 全発言を見張っている
+    gid, uid, ch = message.guild.id, message.author.id, message.channel
+    key = peace_key(gid, uid)
+    if cfg.get("fav") is None: cfg["fav"] = uid          # 最初に発言した人が「お気に入り」になる（ダブスタ）
+    hits, crit = peace_joke_scan(text), peace_joke_crit(text)
+    if not hits and not crit:
+        if peace_pts.get(key, 0) >= PEACE_JOKE_LV[3]:     # 特別監視対象: 全発言を見張っている
             with contextlib.suppress(Exception): await message.add_reaction("🔍")
         elif re.search(r"多様性|LGBT|リスペクト|尊重", text):
             with contextlib.suppress(Exception): await message.add_reaction("🌈")
         return False
-    if not peace_can_delete(message.channel): return False        # 消せないときは何もしない
-    gid, uid = message.guild.id, message.author.id; key = peace_key(gid, uid)
+    if not peace_can_delete(ch): return False            # 消せないときは何もしない
+    # ---- ダブルスタンダード① お気に入りは何を言っても不問 ----
+    if uid == cfg["fav"] and random.random() < PEACE_FAV_RATE:
+        if peace_cooldown(f"fv:{ch.id}", 30):
+            with contextlib.suppress(Exception): await message.reply(random.choice(PEACE_JOKE_FAV), mention_author=False, allowed_mentions=PEACE_NOMENT)
+        return False
+    # ---- ダブルスタンダード② 局長の機嫌（上機嫌なら見逃す／不機嫌ならポイント2倍） ----
+    mood = random.choices(("😊", "😐", "😡"), PEACE_MOOD_W)[0]
+    if mood == "😊" and random.random() < PEACE_MOOD_OK_RATE:
+        if peace_cooldown(f"md:{ch.id}:{uid}", 20):
+            with contextlib.suppress(Exception): await message.reply(random.choice(PEACE_JOKE_MOOD_OK), mention_author=False, allowed_mentions=PEACE_NOMENT)
+        return False
+    crit_only = bool(crit and not hits)
+    if crit_only and random.random() < PEACE_CRIT_FORGIVE:     # 図星を突かれて弱気になる
+        if peace_cooldown(f"cf:{ch.id}:{uid}", 20):
+            with contextlib.suppress(Exception): await message.reply("……ぐっ。痛いところを突くな。今回は不問にする。", mention_author=False, allowed_mentions=PEACE_NOMENT)
+        return False
+    enemy = peace_enemy(gid)
     fixed = peace_joke_fix(text)
     with contextlib.suppress(Exception): await message.delete()
-    if not peace_cooldown(f"jk:{message.channel.id}:{uid}", 15): return True       # 連投はまとめて静かに消す
-    peace_pts[key] = peace_pts.get(key, 0) + 1; peace_save()
-    pts = peace_pts[key]
-    lv = 0 if pts < 3 else 1 if pts < 6 else 2 if pts < 10 else 3
+    if not peace_cooldown(f"jk:{ch.id}:{uid}", 15): return True       # 連投はまとめて静かに消す
+    add = (2 if crit_only else 1) * (2 if mood == "😡" else 1) + (1 if enemy == uid else 0)
+    peace_pts[key] = peace_pts.get(key, 0) + add; peace_save()
+    pts = peace_pts[key]; lv = peace_lv(pts)
     head, color = PEACE_JOKE_HEAD[lv]
-    e = discord.Embed(title=head, color=color,
-                      description=f"**{taboo_safe_name(message.author)}**！ {random.choice(PEACE_JOKE_DECREE[lv])}\n\n違反ワード: 「{'」「'.join(hits[:4])}」")
+    name = taboo_safe_name(message.author)
+    if crit_only: head, color, desc = "🚫 局長侮辱罪！（言論統制局）", discord.Color.red(), f"**{name}**！ {random.choice(PEACE_JOKE_CRIT_DECREE)}"
+    else: desc = f"**{name}**！ {random.choice(PEACE_JOKE_DECREE[lv])}\n\n違反ワード: 「{'」「'.join(hits[:4])}」"
+    extra = []
+    if mood == "😡": extra.append("🔥 局長は激怒している！ ポイント2倍！")
+    if enemy == uid: extra.append("🎯 お前は目の敵だ！ 追加で+1点！")
+    if random.random() < PEACE_SELF_RATE and peace_cooldown(f"sf:{ch.id}", 60): extra.append(random.choice(PEACE_JOKE_SELF))
+    e = discord.Embed(title=head, color=color, description=desc + ("\n\n" + "\n".join(extra) if extra else ""))
     e.add_field(name="🗑️ 没収した発言", value="~~" + discord.utils.escape_mentions(text)[:480] + "~~", inline=False)
-    e.add_field(name="✨ 正しい言い方（強制）", value=discord.utils.escape_mentions(fixed)[:500] or "（なし）", inline=False)
-    e.add_field(name="📊 違反ポイント", value=f"**{pts}** 点（{peace_title(pts)}）", inline=True)
+    e.add_field(name="✨ 正しい言い方（強制）", value=("局長は常に正しい。" if crit_only else discord.utils.escape_mentions(fixed)[:500]) or "（なし）", inline=False)
+    e.add_field(name="📊 違反ポイント", value=f"**{pts}** 点（+{add}／{peace_title(pts)}）", inline=True)
     e.add_field(name="⚖️ 科される刑（ごっこ）", value=PEACE_JOKE_PENALTY[lv], inline=True)
-    e.set_footer(text="※冗談のモードです。罰はすべてごっこで、現実の罰はありません。笑いの対象は暴走する取締官で、LGBTQの人々や多様性ではありません。")
+    e.set_footer(text=f"局長の機嫌: {mood}／罰はすべてごっこで現実の罰はありません。笑いの対象は暴走する取締官で、LGBTQの人々や多様性ではありません。")
     await message.channel.send(embed=e, view=PeaceJokeView(uid, gid), allowed_mentions=PEACE_NOMENT)
     return True
 
-def peace_joke_set(guild, channel, on, minutes=30):
+def peace_joke_set(guild, channel, on, minutes=30, everyone=True):
     cid = channel.id
     if not on:
         peace_joke.pop(cid, None); peace_persona(cid, "justice", False)
         return discord.Embed(title="🌈 言論統制局を解散しました", color=discord.Color.light_grey(), description="局長は退任しました。言葉は自由です。命拾いしたな！")
     minutes = max(1, min(PEACE_JOKE_MAX_MIN, int(minutes or 30)))
     until = time.time() + minutes * 60
-    peace_joke[cid] = {"gid": guild.id, "until": until}; peace_persona(cid, "justice", True)
+    peace_joke[cid] = {"gid": guild.id, "until": until, "fav": None, "all": bool(everyone)}; peace_persona(cid, "justice", True)
     async def _expire():
         await asyncio.sleep(minutes * 60)
         cfg = peace_joke.get(cid)
         if cfg and cfg["until"] == until:
             peace_joke.pop(cid, None); peace_persona(cid, "justice", False)
-            with contextlib.suppress(Exception): await channel.send(embed=discord.Embed(title="🌈 言論統制ごっこが終了しました", color=discord.Color.light_grey(), description="時間になったので、言葉は自由に戻りました。お疲れさまでした。"))
+            with contextlib.suppress(Exception): await channel.send(embed=discord.Embed(title="🌈 言論統制局が閉鎖されました", color=discord.Color.light_grey(), description="時間になったので、言葉は自由に戻りました。お疲れさまでした。"))
     asyncio.create_task(_expire())
     e = discord.Embed(title="🌈 言論統制局、開設！", color=discord.Color.from_rgb(190, 120, 230),
-                      description=f"**{random.choice(PEACE_JOKE_DECLARE)}**\n\nこのチャンネルで **{minutes}分間**、配慮の足りない言葉を見つけたらメッセージを没収し、「正しい言い方」を強制します。違反を重ねると警告が厳しくなり、最後は **特別監視対象** です。\n\n"
-                                  "・対象は「彼氏・お母さん・男の子」など、**ふだんの何も悪くない言葉**だけです（冗談）\n・管理者（メッセージ管理権限のある人）とBOTは対象外\n"
-                                  "・人狼の試合中はお休みします\n・没収された人は「反省文」「異議あり」ボタンで遊べます（反省文で違反ポイントが減ります）\n・`!正義 ランキング` `!正義 辞書` `!正義 OFF`\n・罰はすべてごっこです（BAN・タイムアウトなどは一切しません）")
+                      description=f"**{random.choice(PEACE_JOKE_DECLARE)}**\n\nこのチャンネルで **{minutes}分間**、配慮の足りない言葉を見つけたらメッセージを没収し、「正しい言い方」を強制します。違反を重ねると警告が厳しくなり、最後は **ブラックリスト入り** です。\n\n"
+                                  f"・対象は「彼氏・お母さん・男の子」など、**ふだんの何も悪くない言葉**だけです（冗談）\n・**{'管理者も含む全員' if everyone else '管理者以外の全員'}**が対象です（BOT・webhook・局長本人は除く）\n"
+                                  "・局長の判断は**ダブルスタンダード**です: 最初に発言した人はお気に入りで不問／局長の機嫌で判定が変わる／賄賂が通じる／批判すると逆ギレ／局長自身は禁止ワードを使い放題\n"
+                                  "・人狼の試合中はお休みします\n・没収された人は「反省文」「異議あり」「賄賂」ボタンで遊べます\n・`!正義 ランキング` `!正義 辞書` `!正義 OFF`\n・罰はすべてごっこです（BAN・タイムアウトなどは一切しません）")
     e.set_footer(text="※冗談のモードです。笑いの対象は暴走する取締官で、LGBTQの人々や多様性ではありません。")
     if not peace_can_delete(channel): e.add_field(name="⚠️ 権限がありません", value="BOTに「メッセージの管理」権限がないため、削除はできません（口調だけ変わります）。", inline=False)
     return e
@@ -8662,8 +8730,9 @@ async def peace_joke_cmd(ctx, *, arg: str = ""):
     admin = mn_has_perm(ctx.author, "manage_guild")
     if sub in ("on", "オン", "開始", "有効"):
         if not admin: return await ctx.reply("⚠️ サーバー管理の権限がある人だけがONにできます。", mention_author=False)
-        mins = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 30
-        return await ctx.send(embed=peace_joke_set(ctx.guild, ctx.channel, True, mins))
+        mins = next((int(x) for x in parts[1:] if x.isdigit()), 30)
+        everyone = not any(x in ("管理者除外", "除外", "管理者以外", "管理者は除く") for x in parts[1:])      # 既定は管理者も含む全員
+        return await ctx.send(embed=peace_joke_set(ctx.guild, ctx.channel, True, mins, everyone))
     if sub in ("off", "オフ", "終了", "無効", "停止"):
         if not admin: return await ctx.reply("⚠️ サーバー管理の権限がある人だけがOFFにできます。", mention_author=False)
         return await ctx.send(embed=peace_joke_set(ctx.guild, ctx.channel, False))
@@ -8682,8 +8751,9 @@ async def peace_joke_cmd(ctx, *, arg: str = ""):
         peace_save(); return await ctx.send("🕊️ 恩赦を出しました。違反ポイントをリセットしました。")
     cfg = peace_joke.get(ctx.channel.id); left = int((cfg["until"] - time.time()) // 60) + 1 if cfg and cfg["until"] > time.time() else 0
     await ctx.send(embed=discord.Embed(title="🌈 言論統制局（平和主義者）", color=discord.Color.from_rgb(190, 120, 230),
-        description=("**このチャンネル: ON**（あと約%d分）\n" % left if left else "**このチャンネル: OFF**\n") +
-                    "冗談のモードです。管理者が `!正義 ON [分]`（最大180分）で有効にすると、「彼氏・お母さん・男の子」などの言葉を配慮ある言い方に言い直させます。\n"
+        description=(("**このチャンネル: ON**（あと約%d分／%s）\n" % (left, "管理者も対象" if cfg.get("all", True) else "管理者は除く")) if left else "**このチャンネル: OFF**\n") +
+                    "冗談のモードです。管理者が `!正義 ON [分]`（最大180分）で有効にすると、「彼氏・お母さん・男の子」などの言葉を没収して、正しい言い方を強制します。\n"
+                    "**管理者も含む全員が対象**です（管理者を除きたいときは `!正義 ON 30 管理者除外`）。局長の判断はダブルスタンダードです。\n"
                     "`!正義 辞書` 辞書 ／ `!正義 ランキング` ／ `!正義 恩赦` ／ `!正義 OFF`\n人格だけ変えたいときは `!mode justice`。"))
 
 # ---------------------------------------------------------------------
@@ -8808,15 +8878,16 @@ async def peace_hikari_guard(message, cfg):
     if not j or (j["action"] == "none" and j["tension"] != "high"): return False
     return await hikari_act(message, j, peace_can_delete(message.channel))
 
-def peace_hikari_set(guild, channel, on):
+def peace_hikari_set(guild, channel, on, everyone=False):
     cid = channel.id
     if not on:
         peace_hikari.pop(cid, None); peace_persona(cid, "hikari", False); peace_save()
         return discord.Embed(title="🕊️ 光の平和主義者をOFFにしました", color=discord.Color.light_grey(), description="このチャンネルでの見守りを終了しました。")
-    peace_hikari[cid] = {"gid": guild.id}; peace_persona(cid, "hikari", True); peace_save()
+    peace_hikari[cid] = {"gid": guild.id, "all": bool(everyone)}; peace_persona(cid, "hikari", True); peace_save()
     e = discord.Embed(title="🕊️ 光の平和主義者、見守りを始めます", color=discord.Color.from_rgb(240, 200, 90),
-                      description="このチャンネルで、**本当に有害な発言だけ**を静かに見守ります。\n\n" + HIKARI_RULES + "\n\n"
-                                  "管理者（メッセージ管理権限のある人）とBOTは対象外です。警告は24時間で失効し、3回たまると管理者に知らせますが、自動の処罰はしません。\n"
+                      description="このチャンネルで、**本当に有害な発言だけ**を静かに見守ります。\n\n" + HIKARI_RULES + "\n\n" +
+                                  ("管理者も含む全員が対象です（BOTは除く）。" if everyone else "管理者（メッセージ管理権限のある人）とBOTは対象外です（管理者も対象にするなら `!光 ON 全員`）。") +
+                                  "警告は24時間で失効し、3回たまると管理者に知らせますが、自動の処罰はしません。\n"
                                   "`!光 ログ先 #チャンネル` で、削除した発言の原文と異議申し立てを管理者だけに見せられます。")
     if not peace_can_delete(channel): e.add_field(name="⚠️ 権限がありません", value="BOTに「メッセージの管理」権限がないため、削除はできません（注意と声かけだけ行います）。", inline=False)
     if not API_KEYS: e.add_field(name="⚠️ AI判定が使えません", value="APIキーがないため、明らかな脅迫・個人情報のパターンだけを対象にします。", inline=False)
@@ -8829,7 +8900,7 @@ async def peace_hikari_cmd(ctx, *, arg: str = ""):
     admin = mn_has_perm(ctx.author, "manage_guild")
     if sub in ("on", "オン", "開始", "有効"):
         if not admin: return await ctx.reply("⚠️ サーバー管理の権限がある人だけがONにできます。", mention_author=False)
-        return await ctx.send(embed=peace_hikari_set(ctx.guild, ctx.channel, True))
+        return await ctx.send(embed=peace_hikari_set(ctx.guild, ctx.channel, True, any(x in ("全員", "管理者も", "管理者も対象") for x in parts[1:])))
     if sub in ("off", "オフ", "終了", "無効", "停止"):
         if not admin: return await ctx.reply("⚠️ サーバー管理の権限がある人だけがOFFにできます。", mention_author=False)
         return await ctx.send(embed=peace_hikari_set(ctx.guild, ctx.channel, False))
@@ -8851,7 +8922,7 @@ async def peace_hikari_cmd(ctx, *, arg: str = ""):
     chans = [f"<#{c}>" for c, v in peace_hikari.items() if v.get("gid") == ctx.guild.id]
     e = discord.Embed(title="🕊️ 光の平和主義者（モデレーター）", color=discord.Color.from_rgb(240, 200, 90),
                       description=("**このチャンネル: ON**\n" if here else "**このチャンネル: OFF**\n") + "本当に有害な発言だけを消し、きつい言い方はやさしく注意します。迷ったら何もしません。\n"
-                                  "`!光 ON` ／ `!光 OFF` ／ `!光 ログ先 #ch` ／ `!光 許す @user` ／ `!光 ルール`（管理者）\n人格だけ変えたいときは `!mode hikari`。")
+                                  "`!光 ON`（管理者も対象にするなら `!光 ON 全員`）／ `!光 OFF` ／ `!光 ログ先 #ch` ／ `!光 許す @user` ／ `!光 ルール`（管理者）\n人格だけ変えたいときは `!mode hikari`。")
     e.add_field(name="見守り中のチャンネル", value="、".join(chans) or "なし", inline=False)
     e.add_field(name="BOTの権限（メッセージの管理）", value="✅ あり" if me_perm else "❌ なし（削除できません）", inline=True)
     e.add_field(name="ログ先", value=f"<#{peace_logch[ctx.guild.id]}>" if peace_logch.get(ctx.guild.id) else "未設定", inline=True)
@@ -8874,24 +8945,28 @@ async def peace_guard(message) -> bool:
         jk = next((peace_joke[c] for c in ids if c in peace_joke), None)
         if not hk and not jk: return False
         if peace_exempt(message): return False
-        if hk and await peace_hikari_guard(message, hk): return True
-        if jk and await peace_joke_guard(message, jk): return True
+        is_admin = mn_has_perm(message.author, "manage_messages")
+        if hk and (not is_admin or hk.get("all")) and await peace_hikari_guard(message, hk): return True       # 光: 既定で管理者は対象外
+        if jk and (not is_admin or jk.get("all", True)) and await peace_joke_guard(message, jk): return True   # 正義: 既定で管理者も対象
     except Exception as e: print(f"[PEACE] guard error: {type(e).__name__}: {e}")
     return False
 
+def peace_menu_yes(v, k, default):
+    x = (v[k].strip().lower() if len(v) > k and v[k] and v[k].strip() else default)
+    return x in ("はい", "yes", "y", "全員", "on", "true", "対象")
+
 @mn_item("admin", "peace_hikari", "🕊️ 光の平和主義者（ON/OFF）", "本物のモデレーター。本当に有害な発言だけ削除・注意する（このチャンネル）",
-         [MF("on か off", ph="on / off", default="on")], perm="manage_guild")
+         [MF("on か off", ph="on / off", default="on"), MF("管理者も対象", ph="はい / いいえ", req=False, default="いいえ")], perm="manage_guild")
 async def mn_peace_hikari(ctx, v):
     on = (v[0].strip().lower() if v and v[0] else "on") not in ("off", "オフ", "無効", "停止")
-    await ctx.say(embed=peace_hikari_set(ctx.guild, ctx.channel, on))
+    await ctx.say(embed=peace_hikari_set(ctx.guild, ctx.channel, on, peace_menu_yes(v, 1, "いいえ")))
 
-@mn_item("admin", "peace_joke", "🌈 言論統制ごっこ（ON/OFF）", "冗談のモード。何も悪くない言葉を「配慮ある言い方」に言い直させる（時間制限つき）",
-         [MF("on か off", ph="on / off", default="on"), MF("分数", ph="30（最大180）", req=False, default="30")], perm="manage_guild")
+@mn_item("admin", "peace_joke", "🌈 言論統制局（ON/OFF）", "冗談のモード。威圧的な局長が何も悪くない言葉を没収する（管理者も対象・時間制限つき）",
+         [MF("on か off", ph="on / off", default="on"), MF("分数", ph="30（最大180）", req=False, default="30"), MF("管理者も対象", ph="はい / いいえ", req=False, default="はい")], perm="manage_guild")
 async def mn_peace_joke(ctx, v):
     on = (v[0].strip().lower() if v and v[0] else "on") not in ("off", "オフ", "無効", "停止")
-    mins = int(v[1]) if len(v) > 1 and v[1].strip().isdigit() else 30
-    await ctx.say(embed=peace_joke_set(ctx.guild, ctx.channel, on, mins))
-
+    mins = int(v[1]) if len(v) > 1 and v[1] and v[1].strip().isdigit() else 30
+    await ctx.say(embed=peace_joke_set(ctx.guild, ctx.channel, on, mins, peace_menu_yes(v, 2, "はい")))
 @bot.event
 async def on_message(message):
     # --- 禁忌語ガード（最優先）: 禁忌語を含むメッセージだけを削除し、全鯖放送→判決→刑の執行 ---
