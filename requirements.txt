@@ -11,4 +11,7 @@ psutil>=5.9.8
 imageio-ffmpeg>=0.4.9
 yt-dlp>=2025.1.1
 gradio_client
-
+discord.py[voice]==2.7.1
+davey>=0.1.7,<0.2
+PyNaCl
+imageio-ffmpeg
