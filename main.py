@@ -427,7 +427,7 @@ async def save_cloud_backup(guild_or_bot):
             if target_ch: break
         if not target_ch: return False, "バックアップチャンネル未検出"
         states_dump = {str(cid): {k: (st.get(k, [])[-50:] if isinstance(st.get(k), list) else st.get(k)) for k in ["base_mode", "rp_mode", "ai_engine", "count", "vocab", "learned_facts", "todos", "stress", "affection"]} for cid, st in channels_state.items()}
-        raw = json.dumps({"states": states_dump, "dungeons": {str(k): v for k, v in active_dungeons.items()}, "taboo": taboo_counts, "convo": cv_export(), "menu": menu_export(), "taboo_guild": taboo_guild, "ceremony": crm_export()}, ensure_ascii=False).encode("utf-8")
+        raw = json.dumps({"states": states_dump, "dungeons": {str(k): v for k, v in active_dungeons.items()}, "taboo": taboo_counts, "convo": cv_export(), "menu": menu_export(), "taboo_guild": taboo_guild}, ensure_ascii=False).encode("utf-8")
         comp, sha = gzip.compress(raw), hashlib.sha256(raw).hexdigest()
         await target_ch.send(f"📦 `POCHI_CLOUD_SAVE` | SHA256:`{sha}` | {datetime.now(JST).strftime('%Y-%m-%d %H:%M JST')}", file=discord.File(io.BytesIO(comp), filename="pochi_state.json.gz"))
         return True, f"#{target_ch.name} にクラウドセーブ完了"
@@ -447,7 +447,6 @@ async def load_cloud_backup():
                     taboo_guild.update(data.get("taboo_guild", {}))
                     cv_import(data.get("convo", {}))
                     menu_import(data.get("menu", {}))
-                    crm_import(data.get("ceremony", {}))
                     return True
     except Exception as e: print(f"Cloud Restore Skip: {e}")
     return False
@@ -9064,6 +9063,7 @@ crm_states = {}      # str(gid) -> 保存される状態（クラウドセーブ
 crm_runs = {}        # gid -> 進行中の CrmRun（本番・リハーサル）
 crm_assets = {}      # gid -> {名前: bytes}（画像・音声・映像。メモリのみ。再起動後は自動で作り直す）
 crm_lock_prepare = set()
+crm_prep = {}        # gid -> {"since": 開始時刻, "step": いまやっていること}（準備の進み具合。メモリのみ）
 
 # ---------------------------------------------------------------------
 # 状態の保存（ローカルファイル＋クラウドセーブ）
@@ -9096,7 +9096,7 @@ def crm_save(gid):
 def crm_export():
     out = {}
     for k, v in crm_states.items():
-        if isinstance(v, dict) and (v.get("prepared") or v.get("yose") or v.get("candles") or v.get("status") not in ("idle", None)): out[k] = v
+        if isinstance(v, dict) and (v.get("prepared") or v.get("data") or v.get("yose") or v.get("candles") or v.get("status") not in ("idle", None)): out[k] = v
     return out
 
 def crm_import(d):
@@ -9217,6 +9217,27 @@ def crm_days_text(days):
 def crm_fmt_date(ts):
     try: return datetime.fromtimestamp(ts, JST).strftime("%Y年%m月%d日")
     except Exception: return "?"
+
+def crm_is_prepared(st):
+    """準備済みか。フラグが立っていなくても、思い出と文章がそろっていれば準備済みとみなす"""
+    return bool(st.get("prepared") or ((st.get("data") or {}).get("name") and (st.get("texts") or {}).get("letter")))
+
+# クラウドセーブに、儀式の状態も一緒に入れる。既存の保存/復元（cv_export / cv_import）に相乗りするので、元のコードを書き換える必要がない。
+# ※儀式の状態がJSONにできなかった場合は、儀式の分だけ外す（BOT本体のセーブを巻き込んで壊さない）
+_crm_cv_export_orig, _crm_cv_import_orig = cv_export, cv_import
+def cv_export():
+    d = _crm_cv_export_orig()
+    try:
+        c = crm_export(); json.dumps(c, ensure_ascii=False)
+        d = dict(d); d["ceremony"] = c
+    except Exception as e: print(f"[CRM] cloud export skipped: {type(e).__name__}: {e}")
+    return d
+
+def cv_import(d):
+    _crm_cv_import_orig(d)
+    try:
+        if isinstance(d, dict): crm_import(d.get("ceremony", {}))
+    except Exception as e: print(f"[CRM] cloud import skipped: {type(e).__name__}: {e}")
 
 # ---------------------------------------------------------------------
 # 思い出集め（履歴の走査・各機能の記録の回収）
@@ -9366,8 +9387,17 @@ async def crm_gather(guild, stage, target, progress=None):
     start = d["joined"] or (d["first"]["ts"] if d["first"] else now)
     d["days_here"] = max(1, int((now - start) / 86400))
     # ---- 既存機能の記録 ----
-    d.update(crm_collect_records(gid, tid, nm))
+    try: d.update(crm_collect_records(gid, tid, nm))
+    except Exception as e: d["notes"].append(f"ポチの記録（禁忌・財産・戦績など）の一部を読めませんでした（{type(e).__name__}）"); print(f"[CRM] records failed: {type(e).__name__}: {e}")
     return d
+
+def crm_min_data(guild, target):
+    """思い出集めがまるごと失敗したときの最小限のデータ（式は進められる）"""
+    now = time.time(); nm = crm_name(target) if target else "ゲスト"
+    joined = target.joined_at.timestamp() if (target and getattr(target, "joined_at", None)) else now
+    return {"name": nm, "gathered_at": now, "notes": [], "created": target.created_at.timestamp() if target else 0, "joined": joined, "guild_name": crm_img_text(guild.name, 30) or "この鯖",
+            "msgs": 0, "chars": 0, "scanned": 0, "hours": [0] * 24, "late": 0, "active_days": 0, "best_day": None, "first": None, "top_channels": [], "all_channels": [], "emoji": [], "words": [],
+            "friends": [], "fans": [], "highlights": [], "quote_pool": [], "image_urls": [], "days_here": max(1, int((now - joined) / 86400)), "scan_channels": 0, "facts": [], "aff": 50, "stress": 0, "talks": 0}
 
 def crm_collect_records(gid, uid, nm):
     o = {}
@@ -9845,19 +9875,21 @@ def crm_audio_seconds(path):
     except Exception: return 0.0
 
 def crm_voice_report():
-    """ボイスチャットで音を出せる環境か、できないなら理由つきで返す → (使える?, 説明)"""
-    why = []
+    """ボイスチャットで音を出せる環境か、できないなら理由と直し方つきで返す → (使える?, 説明)"""
+    miss, other = [], []
     try:
         import discord.voice_client as _vc
-        if not getattr(_vc, "has_nacl", False): why.append("PyNaCl が入っていません（pip install PyNaCl）")
-        if not getattr(_vc, "has_dave", True): why.append("davey が入っていません（Discordの暗号化通話に必須）")
-    except Exception as e: why.append(f"discord.pyの音声機能を読めません: {type(e).__name__}")
+        if not getattr(_vc, "has_nacl", False): miss.append("PyNaCl")
+        if not getattr(_vc, "has_dave", True): miss.append("davey")
+    except Exception as e: other.append(f"discord.pyの音声機能を読めません（{type(e).__name__}）")
     try:
         dv = _crm_md.version("davey"); major_minor = tuple(int(x) for x in re.findall(r"\d+", dv)[:2])
-        dpv = tuple(int(x) for x in re.findall(r"\d+", discord.__version__)[:3] + ["0", "0"])[:3] if False else tuple(int(x) for x in (re.findall(r"\d+", discord.__version__) + ["0", "0", "0"])[:3])
-        if major_minor >= (0, 2) and dpv <= (2, 7, 1): why.append(f"davey {dv} は discord.py {discord.__version__} と合いません（音が相手に届かない）。`davey>=0.1.7,<0.2` に固定してください")
+        dpv = tuple(int(x) for x in (re.findall(r"\d+", discord.__version__) + ["0", "0", "0"])[:3])
+        if major_minor >= (0, 2) and dpv <= (2, 7, 1): other.append(f"davey {dv} は discord.py {discord.__version__} と合いません（音が相手に届かない）。`davey>=0.1.7,<0.2` に固定してください")
     except Exception: pass
-    if not crm_ffmpeg(): why.append("ffmpegがありません（pip install imageio-ffmpeg でも可）")
+    if not crm_ffmpeg(): other.append("ffmpegがありません（`imageio-ffmpeg` を requirements.txt に足せば同梱版が使えます）")
+    why = list(other)
+    if miss: why.insert(0, f"{'・'.join(miss)} が入っていません → requirements.txt に `discord.py[voice]==2.7.1` と `davey>=0.1.7,<0.2` を書いて、再デプロイしてください")
     return (not why), ("、".join(why) if why else "OK")
 
 # ---------------------------------------------------------------------
@@ -9927,7 +9959,9 @@ async def crm_ai_main(d, progress=None):
               ' "bunshun": {"headline": "週刊誌風の見出し（22字以内・愛のあるネタ）", "sub": "サブ見出し（40字以内）", "body": "記事本文（150〜220字。ふざけつつ最後はあたたかく）"},'
               ' "court": {"prosecution": "検察官の訴え（60字以内。罪名は『みんなの心を盗んだ罪』）", "defense": "弁護人の弁論（60字以内）", "reasoning": "判決の理由（80字以内。必ず『いつでも帰ってこい』の趣旨で締める）"},'
               ' "tarot": "これからの旅路への占い（120字以内。前向きなことだけ）"}')
-    raw = await mn_tool_llm(system, prompt, 0.85, True); j = mn_json(raw); used_ai = isinstance(j, dict)
+    try: raw = await mn_tool_llm(system, prompt, 0.85, True); j = mn_json(raw)
+    except Exception as e: print(f"[CRM] AI main failed: {type(e).__name__}: {str(e)[:100]}"); j = None
+    used_ai = isinstance(j, dict)
     if isinstance(j, dict):
         t = crm_clean(j.get("letter", ""), 600) if j.get("letter") else ""
         if t and len(t) >= 80: res["letter"] = str(j["letter"]).replace("＠", "@")[:700] if not taboo_detect(str(j["letter"])) else res["letter"]
@@ -9979,7 +10013,10 @@ async def crm_ai_voices(d, personas, progress=None):
 # 準備（素材づくり）と点検
 # ---------------------------------------------------------------------
 def crm_work_dir(gid):
-    p = os.path.join(CRM_DIR, f"work_{gid}"); os.makedirs(p, exist_ok=True); return p
+    p = os.path.join(CRM_DIR, f"work_{gid}")
+    try: os.makedirs(p, exist_ok=True); return p
+    except Exception:
+        p = os.path.join(tempfile.gettempdir(), f"crm_work_{gid}"); os.makedirs(p, exist_ok=True); return p
 
 async def crm_get_target(guild):
     m = guild.get_member(CRM_TARGET_ID)
@@ -10028,26 +10065,33 @@ def crm_slides(gid):
     return s
 
 async def crm_build_assets(guild, stage, progress=None, want_song=False):
-    """保存済みの data/texts から、画像・音楽・読み上げ・映像を（再）生成する。再起動後もこれで復元できる。戻り値: 結果の行リスト"""
+    """保存済みの data/texts から、画像・音楽・読み上げ・映像を（再）生成する。再起動後もこれで復元できる。戻り値: 結果の行リスト
+    ※段階ごとに隔離してある。どれかが失敗しても、その部分を省略して必ず最後まで行く（例外で止まらない）"""
     gid = guild.id; st = crm_state(gid); d = st["data"]; T = st.get("texts") or {}; A = crm_assets.setdefault(gid, {}); rep = []
     wd = crm_work_dir(gid); nm = d.get("name", "あなた")
     async def say(t):
         if progress:
             with contextlib.suppress(Exception): await progress(t)
-    font_ok = await mn_ensure_font(); A["font_ok"] = bool(font_ok)
-    rep.append(("✅ 日本語フォント" if font_ok else "⚠️ 日本語フォントが使えない → 画像は作らず、文章中心で進めます（`NotoSansJP-Bold.otf` を bot.py の隣に置くと解決）"))
-    target = await crm_get_target(guild)
-    if "avatar" not in A or not A["avatar"]: A["avatar"] = await crm_read_avatar(target) if target else None
-    av = A.get("avatar")
-    # 写真
-    if not A.get("photos") and d.get("image_urls"):
-        await say("🖼️ 思い出の写真を集めています…")
-        res = await asyncio.gather(*(crm_fetch_image(u) for u in d["image_urls"][:12]), return_exceptions=True)
-        A["photos"] = [b for b in res if isinstance(b, (bytes, bytearray))][:9]
-    rep.append(f"✅ 思い出の写真 {len(A.get('photos', []))}枚" if A.get("photos") else "ℹ️ 思い出の写真: 画像つきの発言が見つからず、アルバムは省略されます")
-    # 画像
-    if font_ok:
-        await say("🎨 画像を描いています…")
+    async def guard(label, coro):
+        try: return await coro
+        except asyncio.CancelledError: raise
+        except Exception as e:
+            print(f"[CRM] build phase '{label}' failed: {type(e).__name__}: {e}"); rep.append(f"⚠️ {label}でエラー（{type(e).__name__}）→ この部分は省略して続けます"); return None
+
+    async def ph_base():
+        font_ok = await mn_ensure_font(); A["font_ok"] = bool(font_ok)
+        rep.append("✅ 日本語フォント" if font_ok else "⚠️ 日本語フォントが使えない → 画像は作らず、文章中心で進めます（`NotoSansJP-Bold.otf` を bot.py の隣に置くと解決）")
+        target = await crm_get_target(guild)
+        if not A.get("avatar"): A["avatar"] = await crm_read_avatar(target) if target else None
+    async def ph_photos():
+        if not A.get("photos") and d.get("image_urls"):
+            await say("🖼️ 思い出の写真を集めています…")
+            res = await asyncio.gather(*(crm_fetch_image(u) for u in d["image_urls"][:12]), return_exceptions=True)
+            A["photos"] = [b for b in res if isinstance(b, (bytes, bytearray))][:9]
+        rep.append(f"✅ 思い出の写真 {len(A.get('photos', []))}枚" if A.get("photos") else "ℹ️ 思い出の写真: 画像つきの発言が見つからず、アルバムは省略されます")
+    async def ph_images():
+        if not A.get("font_ok"): return
+        av = A.get("avatar"); await say("🎨 画像を描いています…")
         r = lambda fn, *a: crm_safe_render(fn, *a)
         A["banner"] = await asyncio.to_thread(r, crm_r_banner, d, av)
         A["timeline"] = await asyncio.to_thread(r, crm_r_timeline, d)
@@ -10056,8 +10100,7 @@ async def crm_build_assets(guild, stage, progress=None, want_song=False):
         A["album"] = await asyncio.to_thread(r, crm_r_album, A.get("photos", []), d) if A.get("photos") else None
         A["pardon"] = await asyncio.to_thread(r, crm_r_pardon, d)
         A["judgment"] = await asyncio.to_thread(r, crm_r_judgment, d, (T.get("court") or {}).get("reasoning", ""))
-        awards = crm_awards(d)
-        A["certificate"] = await asyncio.to_thread(r, crm_r_certificate, d, awards)
+        A["certificate"] = await asyncio.to_thread(r, crm_r_certificate, d, crm_awards(d))
         info = T.get("journey") or {}
         A["journey_card"] = await asyncio.to_thread(r, render_card, info, "journey", nm, av) if info else None
         bn = T.get("bunshun") or {}
@@ -10066,50 +10109,50 @@ async def crm_build_assets(guild, stage, progress=None, want_song=False):
         A["profile"] = await asyncio.to_thread(r, render_profile, nm, av, rec, d.get("coin_rank", 1), 1, d.get("taboo_ever", 0), len(d.get("facts", [])), d.get("aff", 50), d.get("stress", 0))
         made = sum(1 for k in ("banner", "timeline", "activity", "pochi", "pardon", "judgment", "certificate", "journey_card", "cover", "profile") if A.get(k))
         rep.append(f"✅ 画像 {made}/10 枚" if made >= 8 else f"⚠️ 画像 {made}/10 枚（描けなかった分は文章で代わりにします）")
-    # 音楽（オルゴール: 蛍の光）
-    mp3 = os.path.join(wd, "box.mp3"); wavp = os.path.join(wd, "box.wav")
-    if not os.path.exists(mp3):
-        await say("🎼 オルゴールの音を合成しています…")
-        try:
-            smp, sr = await asyncio.wait_for(asyncio.to_thread(crm_synth_musicbox, 2), 300)
-            await asyncio.to_thread(crm_write_wav, wavp, smp, sr)
-            ok, err = await asyncio.to_thread(crm_encode_audio, wavp, mp3, "mp3")
-            if not ok: print(f"[CRM] mp3 encode failed: {err}")
-        except Exception as e: print(f"[CRM] synth failed: {type(e).__name__}: {e}")
-    A["box_mp3"] = mp3 if os.path.exists(mp3) else None; A["box_wav"] = wavp if os.path.exists(wavp) else None
-    rep.append("✅ オルゴール（蛍の光）" if (A["box_mp3"] or A["box_wav"]) else "⚠️ 音楽を作れませんでした（音なしで進みます）")
-    # 作曲（任意・あれば）
-    if want_song and not A.get("song") and song_chain():
-        await say("🎵 送別の歌を作っています（1〜3分かかることがあります）…")
-        A["song"] = await crm_make_song(d, T, wd, say); rep.append(f"✅ 送別の歌「{A['song']['title']}」" if A.get("song") else "ℹ️ 作曲エンジンから曲を受け取れなかったため、オルゴールで進めます")
-    # 読み上げ
-    if not A.get("narr"):
-        await say("🔊 ナレーションを録音しています…")
-        files = []; t0 = time.time()
-        for i, line in enumerate((T.get("narration") or [])[:8]):
-            if time.time() - t0 > 100: break
+    async def ph_music():
+        mp3 = os.path.join(wd, "box.mp3"); wavp = os.path.join(wd, "box.wav")
+        if not os.path.exists(mp3):
+            await say("🎼 オルゴールの音を合成しています…")
             try:
-                b = await asyncio.wait_for(asyncio.to_thread(synthesize_voice_sync, line, 3), 25)
-                if b and len(b) > 1000:
-                    ext = "wav" if b[:4] == b"RIFF" else "mp3"; p = os.path.join(wd, f"narr{i}.{ext}")
-                    with open(p, "wb") as f: f.write(b)
-                    files.append(p)
-            except Exception: continue
-        A["narr"] = files
-    rep.append(f"✅ ナレーション音声 {len(A['narr'])}本" if A.get("narr") else "ℹ️ ナレーション音声なし（読み上げAPIに接続できず）。VCでは音楽のみ流します")
-    # 映像
-    vp = os.path.join(wd, "memory.mp4")
-    if A.get("font_ok") and crm_ffmpeg():
-        await say("🎞️ 思い出ムービーを編集しています…")
-        t0 = time.time(); slides = crm_slides(gid); audio = (A.get("song") or {}).get("path") or A.get("box_mp3")
-        try:
-            ok, err = await asyncio.wait_for(asyncio.to_thread(crm_make_video, slides, audio, vp, 8.0), 420)
-        except Exception as e: ok, err = False, f"{type(e).__name__}"
-        st["took"]["video"] = round(time.time() - t0, 1)
-        A["video"] = vp if ok and os.path.exists(vp) else None
-        if not ok: print(f"[CRM] video failed: {err}")
-        rep.append(f"✅ 思い出ムービー（{len(slides)}場面・{round(os.path.getsize(vp) / 1e6, 1)}MB・編集{st['took']['video']}秒）" if A.get("video") else "⚠️ 思い出ムービーを作れませんでした（スライド画像の投稿に切り替わります）")
-    else: A["video"] = None; rep.append("⚠️ 思い出ムービー: 画像かffmpegが無いため省略されます")
+                smp, sr = await asyncio.wait_for(asyncio.to_thread(crm_synth_musicbox, 2), 300)
+                await asyncio.to_thread(crm_write_wav, wavp, smp, sr)
+                ok, err = await asyncio.to_thread(crm_encode_audio, wavp, mp3, "mp3")
+                if not ok: print(f"[CRM] mp3 encode failed: {err}")
+            except Exception as e: print(f"[CRM] synth failed: {type(e).__name__}: {e}")
+        A["box_mp3"] = mp3 if os.path.exists(mp3) else None; A["box_wav"] = wavp if os.path.exists(wavp) else None
+        rep.append("✅ オルゴール（蛍の光）" if (A["box_mp3"] or A["box_wav"]) else "⚠️ 音楽を作れませんでした（音なしで進みます）")
+    async def ph_song():
+        if want_song and not A.get("song") and song_chain():
+            await say("🎵 送別の歌を作っています（1〜3分かかることがあります）…")
+            A["song"] = await crm_make_song(d, T, wd, say); rep.append(f"✅ 送別の歌「{A['song']['title']}」" if A.get("song") else "ℹ️ 作曲エンジンから曲を受け取れなかったため、オルゴールで進めます")
+    async def ph_narr():
+        if not A.get("narr"):
+            await say("🔊 ナレーションを録音しています…")
+            files = []; t0 = time.time()
+            for i, line in enumerate((T.get("narration") or [])[:8]):
+                if time.time() - t0 > 100: break
+                try:
+                    b = await asyncio.wait_for(asyncio.to_thread(synthesize_voice_sync, line, 3), 25)
+                    if b and len(b) > 1000:
+                        ext = "wav" if b[:4] == b"RIFF" else "mp3"; p = os.path.join(wd, f"narr{i}.{ext}")
+                        with open(p, "wb") as f: f.write(b)
+                        files.append(p)
+                except Exception: continue
+            A["narr"] = files
+        rep.append(f"✅ ナレーション音声 {len(A['narr'])}本" if A.get("narr") else "ℹ️ ナレーション音声なし（読み上げAPIに接続できず）。VCでは音楽のみ流します")
+    async def ph_video():
+        vp = os.path.join(wd, "memory.mp4"); A["video"] = None
+        if A.get("font_ok") and crm_ffmpeg():
+            await say("🎞️ 思い出ムービーを編集しています…")
+            t0 = time.time(); slides = crm_slides(gid); audio = (A.get("song") or {}).get("path") or A.get("box_mp3")
+            try: ok, err = await asyncio.wait_for(asyncio.to_thread(crm_make_video, slides, audio, vp, 8.0), 420)
+            except Exception as e: ok, err = False, f"{type(e).__name__}"
+            st["took"]["video"] = round(time.time() - t0, 1); A["video"] = vp if ok and os.path.exists(vp) else None
+            if not ok: print(f"[CRM] video failed: {err}")
+            rep.append(f"✅ 思い出ムービー（{len(slides)}場面・{round(os.path.getsize(vp) / 1e6, 1)}MB・編集{st['took']['video']}秒）" if A.get("video") else "⚠️ 思い出ムービーを作れませんでした（スライド画像の投稿に切り替わります）")
+        else: rep.append("⚠️ 思い出ムービー: 画像かffmpegが無いため省略されます")
+    for label, ph in (("基本の確認", ph_base), ("写真集め", ph_photos), ("画像づくり", ph_images), ("オルゴール", ph_music), ("作曲", ph_song), ("ナレーション", ph_narr), ("思い出ムービー", ph_video)):
+        await guard(label, ph())
     A["built"] = True
     return rep
 
@@ -10144,38 +10187,48 @@ async def crm_make_song(d, T, wd, say):
     return None
 
 async def crm_prepare(guild, stage, officiant, progress=None, want_song=False):
-    """思い出を集め、文章・画像・音楽・映像を作り置きする。何度でもやり直せる（寄せ書きは消えない）"""
+    """思い出を集め、文章・画像・音楽・映像を作り置きする。何度でもやり直せる（寄せ書きは消えない）
+    ・文章まで出来た時点で「準備済み」になる。素材（画像・音楽・映像）づくりが途中で止まっても、式は始められる（足りない分は開始時に自動で作り直す）"""
     gid = guild.id; st = crm_state(gid); rep = []
-    if gid in crm_lock_prepare: return ["⚠️ いま準備の最中です。終わるまでお待ちください。"]
-    crm_lock_prepare.add(gid)
+    if gid in crm_lock_prepare: return ["⏳ 準備はまだ進行中です。終わるまでお待ちください。"]
+    crm_lock_prepare.add(gid); t0 = time.time(); crm_prep[gid] = {"since": t0, "step": "はじめています"}
+    async def say(t):
+        if gid in crm_prep: crm_prep[gid]["step"] = t
+        if progress:
+            with contextlib.suppress(Exception): await progress(t)
     try:
-        t0 = time.time()
-        async def say(t):
-            if progress:
-                with contextlib.suppress(Exception): await progress(t)
         target = await crm_get_target(guild)
         rep.append(f"✅ 送り出す相手: **{crm_name(target)}**（`{CRM_TARGET_ID}`）" if target else f"⚠️ 相手（`{CRM_TARGET_ID}`）はこのサーバーにいません。式はできますが、送り出し（キック）は行われません")
         st["target_id"] = CRM_TARGET_ID; st["stage_cid"] = stage.id; st["officiant_id"] = officiant.id
         if target: st["target_name"] = crm_name(target)
         await say("📚 思い出を集めています（履歴を読み込み中。数分かかることがあります）…")
-        d = await crm_gather(guild, stage, target, say)
+        try: d = await crm_gather(guild, stage, target, say)
+        except Exception as e:
+            print(f"[CRM] gather failed: {type(e).__name__}: {e}"); d = crm_min_data(guild, target); d["notes"].append(f"思い出集めでエラー（{type(e).__name__}）。履歴の統計なしで進めます")
         if not d.get("msgs") and not d.get("first"): rep.append("⚠️ 相手の発言が1件も見つかりませんでした（読める範囲に無い／権限不足）。思い出は寄せ書きとポチの記憶が中心になります")
         else: rep.append(f"✅ 思い出集め: 発言 {d['msgs']:,}件・{d['scan_channels']}部屋・{d['scanned']:,}件を確認")
         for n in d.get("notes", []): rep.append("ℹ️ " + n)
         st["data"] = d
         await say("🧠 手紙と脚本を書いています…")
-        texts, used = await crm_ai_main(d, say); rp, wf = await crm_ai_voices(d, WF_PERSONAS, say)
+        try: texts, used = await crm_ai_main(d, say)
+        except Exception as e: print(f"[CRM] texts failed: {type(e).__name__}: {e}"); texts, used = crm_fallback_texts(d), False
+        try: rp, wf = await crm_ai_voices(d, WF_PERSONAS, say)
+        except Exception as e: print(f"[CRM] voices failed: {type(e).__name__}: {e}"); rp, wf = dict(CRM_RP_FALLBACK), {p["name"]: CRM_WF_FALLBACK.get(p["name"]) or "ありがとう！またね！" for p in WF_PERSONAS}
         st["texts"] = {**texts, "rp": rp, "wf": wf, "ai": used}
         rep.append("✅ 文章（AI執筆）" if used else "ℹ️ 文章: AIが使えなかったため、記録から組み立てたテンプレートで用意しました（式は問題なく進みます）")
+        # ★ここで「準備済み」にして保存する（このあとの素材づくりが途中で止まっても、準備データは失われない）
+        st["prepared"] = True; st["prepared_at"] = time.time(); st["status"] = "prep" if st["status"] in ("idle", "point", "prep", "aborted") else st["status"]
+        st["prep_log"] = [x[:160] for x in rep][-14:]; crm_save(gid)
+        with contextlib.suppress(Exception): await save_cloud_backup(guild)
         crm_assets.pop(gid, None)
         rep += await crm_build_assets(guild, stage, say, want_song)
-        st["prepared"] = True; st["prepared_at"] = time.time(); st["status"] = "prep" if st["status"] in ("idle", "point", "prep", "aborted") else st["status"]
-        crm_save(gid)
-        with contextlib.suppress(Exception): await save_cloud_backup(guild)
         rep.append(f"⏱️ 準備にかかった時間: {int(time.time() - t0)}秒")
+        st["prep_log"] = [x[:160] for x in rep][-14:]; crm_save(gid)
+        with contextlib.suppress(Exception): await save_cloud_backup(guild)
     except Exception as e:
         print(f"[CRM] prepare failed: {type(e).__name__}: {e}"); rep.append(f"❌ 準備中にエラー: `{type(e).__name__}: {str(e)[:120]}`（もう一度 `!儀式 準備` で再試行できます）")
-    finally: crm_lock_prepare.discard(gid)
+        st["prep_log"] = [x[:160] for x in rep][-14:]; crm_save(gid)
+    finally: crm_lock_prepare.discard(gid); crm_prep.pop(gid, None)
     return rep
 
 # ---------------------------------------------------------------------
@@ -10979,14 +11032,20 @@ class CrmCx:
     def __init__(self, guild, channel, user, send): self.guild, self.channel, self.user, self.send = guild, channel, user, send
 
 def crm_status_embed(guild):
-    st = crm_state(guild.id); r = crm_runs.get(guild.id); d = st.get("data") or {}
+    st = crm_state(guild.id); r = crm_runs.get(guild.id); d = st.get("data") or {}; pr = crm_prep.get(guild.id)
     lab = {"idle": "未着手", "point": "点検済み", "prep": "準備済み", "rehearsal": "リハーサル済み", "running": "進行中", "paused": "中断中（再開できます）", "finished": "終了", "aborted": "中止"}.get(st["status"], st["status"])
-    lines = [f"状態: **{lab}**" + ("（いま進行中）" if r and not r.finished else ""), f"相手: `{CRM_TARGET_ID}` {st.get('target_name', '')}",
-             f"準備: {'済み（' + str(int((time.time() - st['prepared_at']) / 60)) + '分前）' if st['prepared'] else 'まだ'}", f"寄せ書き: **{len(st['yose'])}件**" + ("（受付中）" if st["yose_open"] else ""),
-             f"進行: {st['scene']}/{len(CRM_SCENES)}場面", f"送り出し: {'完了' if st['kicked'] else '未実行'}"]
+    if pr: prep = f"**準備の最中**（いま: {pr['step'][:36]}／{int((time.time() - pr['since']) / 60)}分経過）"
+    elif crm_is_prepared(st): prep = "済み（" + (f"{int((time.time() - st['prepared_at']) / 60)}分前" if st.get("prepared_at") else "時刻不明") + "）"
+    else: prep = "まだ（準備データがありません）"
+    local = os.path.exists(os.path.join(CRM_DIR, f"{guild.id}.json")); cloud = discord.utils.get(guild.text_channels, name="pochi-backup") is not None
+    lines = [f"状態: **{lab}**" + ("（いま進行中）" if r and not r.finished else ""), f"相手: `{CRM_TARGET_ID}` {st.get('target_name', '')}", f"準備: {prep}", f"寄せ書き: **{len(st['yose'])}件**" + ("（受付中）" if st["yose_open"] else ""),
+             f"進行: {st['scene']}/{len(CRM_SCENES)}場面", f"送り出し: {'完了' if st['kicked'] else '未実行'}",
+             f"保存: ローカル{'あり' if local else 'なし'}／クラウド（#pochi-backup）{'あり' if cloud else 'なし ← 再起動で準備が消えます'}"]
     if st.get("voice_report"): lines.append(f"ボイス: {st['voice_report'][:80]}")
     if d.get("msgs"): lines.append(f"思い出: 発言{d['msgs']:,}件・{crm_days_text(d.get('days_here', 1))}")
-    return crm_emb("🕯️ 最後の儀式　― 状況 ―", "\n".join(lines), CRM_COLOR)
+    e = crm_emb("🕯️ 最後の儀式　― 状況 ―", "\n".join(lines), CRM_COLOR)
+    if st.get("prep_log") and not pr: e.add_field(name="前回の準備の結果", value="\n".join(st["prep_log"])[:1000], inline=False)
+    return crm_fit(e)
 
 def crm_hub_embed(guild):
     e = crm_status_embed(guild)
@@ -11025,15 +11084,20 @@ async def crm_do_check(cx):
     await cx.send(embed=e)
 
 async def crm_do_prepare(cx, want_song=False):
-    if crm_running(cx.guild.id): await cx.send(content="⚠️ 式の進行中は準備できません。"); return
+    g = cx.guild
+    if crm_running(g.id): await cx.send(content="⚠️ 式の進行中は準備できません。"); return
+    if g.id in crm_lock_prepare:
+        pr = crm_prep.get(g.id) or {}
+        await cx.send(content=f"⏳ 準備は**まだ進行中**です（いま: {str(pr.get('step', '…'))[:50]}／{int((time.time() - pr.get('since', time.time())) / 60)}分経過）。\n終わると「準備が終わりました」と出ます。もう一度押さずに、そのままお待ちください。"); return
     prog = await cx.channel.send("🛠️ 準備を始めます…（数分かかります。このメッセージが更新されます）", allowed_mentions=discord.AllowedMentions.none()); last = [0.0]
     async def progress(t):
         if time.time() - last[0] < 2.0: return
         last[0] = time.time()
         with contextlib.suppress(Exception): await prog.edit(content=("🛠️ " + t)[:1900])
-    rep = await crm_prepare(cx.guild, cx.channel, cx.user, progress, want_song)
+    rep = await crm_prepare(g, cx.channel, cx.user, progress, want_song)
     with contextlib.suppress(Exception): await prog.delete()
-    e = crm_emb("🛠️ 準備が終わりました", "\n".join(rep)[:3900], 0x4CAF50 if not any(x.startswith("❌") for x in rep) else 0xD9534F, footer="次は 寄せ書き受付 → リハーサル の順がおすすめです")
+    ok = crm_is_prepared(crm_state(g.id)) and not any(x.startswith("❌") for x in rep)
+    e = crm_emb("🛠️ 準備が終わりました" if ok else "⚠️ 準備は完了していません", "\n".join(rep)[:3900], 0x4CAF50 if ok else 0xD9534F, footer="次は 寄せ書き受付 → リハーサル の順がおすすめです" if ok else "エラーの内容は上のとおりです。もう一度 `!儀式 準備` をお試しください")
     await crm_send(cx.channel, embed=e)
 
 async def crm_do_yose(cx, arg=""):
@@ -11054,14 +11118,24 @@ async def crm_do_yose(cx, arg=""):
     await cx.send(content="📝 受付を始めました。締め切りは `!儀式 寄せ書き 締切`、集まった言葉の確認は `!儀式 寄せ書き 一覧`（DMで届きます）。")
 
 async def crm_ensure_built(cx):
-    st = crm_state(cx.guild.id)
-    if crm_assets.get(cx.guild.id, {}).get("built"): return True
-    m = await cx.channel.send("🔄 素材を再生成しています（再起動後の復元）…", allowed_mentions=discord.AllowedMentions.none())
-    try: await crm_build_assets(cx.guild, cx.channel, None, False)
-    except Exception as e: print(f"[CRM] rebuild failed: {e}"); return False
+    """素材（画像・音楽・映像）が無ければ作り直す。→ (成功?, 失敗の理由)"""
+    if crm_assets.get(cx.guild.id, {}).get("built"): return True, ""
+    m = await cx.channel.send("🔄 素材を作り直しています（再起動のあとなど）。少しお待ちください…", allowed_mentions=discord.AllowedMentions.none())
+    try: await crm_build_assets(cx.guild, cx.channel, None, False); return True, ""
+    except Exception as e: print(f"[CRM] rebuild failed: {type(e).__name__}: {e}"); return False, f"{type(e).__name__}: {str(e)[:100]}"
     finally:
         with contextlib.suppress(Exception): await m.delete()
-    return True
+
+class CrmAutoPrepView(discord.ui.View):
+    """準備データが無いとき、行き止まりにせず「いま準備して、そのまま進める」を選べるようにする"""
+    def __init__(self, user_id): super().__init__(timeout=300); self.user_id, self.result = user_id, None
+    async def interaction_check(self, i):
+        if i.user.id == self.user_id: return True
+        await i.response.send_message("⚠️ 操作した本人だけが押せます。", ephemeral=True); return False
+    @discord.ui.button(label="いま準備して、そのまま進める", emoji="🛠️", style=discord.ButtonStyle.success)
+    async def ok(self, i, b): self.result = True; await i.response.edit_message(content="🛠️ 準備を始めます…", view=None); self.stop()
+    @discord.ui.button(label="やめる", emoji="❌", style=discord.ButtonStyle.secondary)
+    async def no(self, i, b): self.result = False; await i.response.edit_message(content="やめました。", view=None); self.stop()
 
 class CrmStartView(discord.ui.View):
     def __init__(self, user_id, dry, no_kick):
@@ -11087,11 +11161,19 @@ async def crm_do_start(cx, dry, no_kick, resume=False):
     if not mn_has_perm(cx.user, "kick_members"): await cx.send(content="⚠️ 「メンバーをキック」権限のある人だけが操作できます。"); return
     if crm_running(g.id): await cx.send(content="⚠️ すでに式が進行中です（`!儀式 状況`）。"); return
     if st["kicked"] and not dry: await cx.send(content="✅ すでに送り出しは完了しています。もう一度やる場合は、先に `!儀式 準備` からやり直してください。"); return
-    if not st["prepared"]: await cx.send(content="⚠️ まだ準備ができていません。先に `!儀式 準備` を実行してください。"); return
+    if g.id in crm_lock_prepare:
+        pr = crm_prep.get(g.id) or {}; await cx.send(content=f"⏳ 準備が**まだ終わっていません**（いま: {str(pr.get('step', '…'))[:50]}／{int((time.time() - pr.get('since', time.time())) / 60)}分経過）。「準備が終わりました」と出てから、もう一度お試しください。"); return
+    if not crm_is_prepared(st):
+        v = CrmAutoPrepView(cx.user.id)
+        await cx.send(content="⚠️ 準備データが見つかりません。\n（準備のあとにBOTが再起動すると、消えていることがあります。`!儀式 状況` で保存の状態を確認できます）\nいま準備してから、そのまま進めますか？（数分かかります）", view=v); await v.wait()
+        if not v.result: return
+        await crm_do_prepare(cx, False)
+        if g.id in crm_lock_prepare or not crm_is_prepared(crm_state(g.id)): return
     bad, lines = await crm_preflight(g, cx.channel, cx.user)
     if bad and not (no_kick and all(("キック" in l or "ロール" in l or "所有者" in l) for l in lines if l.startswith("❌"))):
         await cx.send(embed=crm_emb("❌ 致命的な問題があります", "\n".join(l for l in lines if l.startswith(("❌", "⚠️")))[:3800] + "\n\n直してから、もう一度お試しください。（キックしない式だけ行う場合は `!儀式 開始 キックなし`）", 0xD9534F)); return
-    if not await crm_ensure_built(cx): await cx.send(content="❌ 素材を再生成できませんでした。`!儀式 準備` をやり直してください。"); return
+    ok_b, why = await crm_ensure_built(cx)
+    if not ok_b: await cx.send(content=f"❌ 素材を作り直せませんでした（{why}）。もう一度お試しください。直らなければ `!儀式 準備` をやり直してください。"); return
     start = st["scene"] if resume and 0 < st["scene"] < len(CRM_SCENES) else 0
     d = st["data"]; kind = "リハーサル" if dry else ("再開" if resume else "本番")
     e = crm_emb(f"{'🎭' if dry else '🕯️'} {kind}を始めますか？", f"相手: **{d.get('name', '')}**\n場所: <#{cx.channel.id}>\n進行役: {crm_name(cx.user)}\n場面: {start + 1}〜{len(CRM_SCENES)}（全{len(CRM_SCENES)}場面・約{'10' if dry else '30'}分）\n寄せ書き: {len(st['yose'])}件\n"
@@ -11113,8 +11195,10 @@ async def crm_do_sendoff(cx):
     if not mn_has_perm(cx.user, "kick_members"): await cx.send(content="⚠️ 「メンバーをキック」権限のある人だけが操作できます。"); return
     if crm_running(g.id): await cx.send(content="⚠️ 式の進行中です。進行パネルの「送り出す」から行ってください。"); return
     if st["kicked"]: await cx.send(content="✅ すでに送り出しは完了しています。"); return
-    if not st["prepared"]: await cx.send(content="⚠️ 準備データがありません。`!儀式 準備` を先に実行してください。"); return
-    if not await crm_ensure_built(cx): await cx.send(content="❌ 素材の再生成に失敗しました。"); return
+    if g.id in crm_lock_prepare: await cx.send(content="⏳ 準備がまだ進行中です。終わってからお試しください。"); return
+    if not crm_is_prepared(st): await cx.send(content="⚠️ 準備データがありません（再起動で消えた可能性があります）。`!儀式 準備` を先に実行してください。"); return
+    ok_b, why = await crm_ensure_built(cx)
+    if not ok_b: await cx.send(content=f"❌ 素材の作り直しに失敗しました（{why}）。"); return
     v = MnConfirm(cx.user.id, timeout=60); await cx.send(content=f"🕊️ **{st['data'].get('name', '相手')} さんを送り出しますか？**（DMで手紙を渡してから、キックします）", view=v); await v.wait()
     if not v.result: return
     run = CrmRun(g, cx.channel, cx.user, dry=False); run.finished = False; crm_runs[g.id] = run
