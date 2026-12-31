@@ -10081,9 +10081,13 @@ async def crm_build_assets(guild, stage, progress=None, want_song=False):
         A["box_mp3"] = mp3 if os.path.exists(mp3) else None; A["box_wav"] = wavp if os.path.exists(wavp) else None
         rep.append("✅ オルゴール（蛍の光）" if (A["box_mp3"] or A["box_wav"]) else "⚠️ 音楽を作れませんでした（音なしで進みます）")
     async def ph_song():
+        if not A.get("song"):      # 前に作ったAIの歌が残っていれば使い回す
+            for ext in ("mp3", "wav", "ogg", "flac", "m4a"):
+                sp = os.path.join(wd, f"song.{ext}")
+                if os.path.exists(sp) and os.path.getsize(sp) > 50_000: A["song"] = {"path": sp, "ext": ext, "title": CRM_SONG_TITLE}; rep.append("✅ 前に作ったAIの歌を使います"); break
         if want_song and not A.get("song") and song_chain():
-            await say("🎵 送別の歌を作っています（1〜3分かかることがあります）…")
-            A["song"] = await crm_make_song(d, T, wd, say); rep.append(f"✅ 送別の歌「{A['song']['title']}」" if A.get("song") else "ℹ️ 作曲エンジンから曲を受け取れなかったため、オルゴールで進めます")
+            await say("🎵 AIの作曲エンジンにも歌を頼んでいます（数分かかることがあります。だめなら内蔵の歌声を使います）…")
+            A["song"] = await crm_make_song(d, T, wd, say); rep.append(f"✅ 送別の歌「{A['song']['title']}」" if A.get("song") else "ℹ️ 作曲エンジンから曲を受け取れなかったため、内蔵の歌声版を使います")
     async def ph_narr():
         if not A.get("narr"):
             await say("🔊 ナレーションを録音しています…")
@@ -10103,16 +10107,31 @@ async def crm_build_assets(guild, stage, progress=None, want_song=False):
         try: import numpy  # noqa
         except ImportError: A["ending_mp3"] = None; A["ending_timeline"] = None; rep.append("ℹ️ 終曲「贈罪」: numpy が無いため、オルゴール（蛍の光）で代用します（`!儀式 音声セットアップ` で入ります）"); return
         await say(f"🎼 終曲「{CRM_SONG_TITLE}」を作曲しています…")
-        mp3 = os.path.join(wd, "ending.mp3"); wavp = os.path.join(wd, "ending.wav")
-        pcm, sr, tl = await asyncio.wait_for(asyncio.to_thread(crm_compose_ending), 300); A["ending_timeline"] = tl
-        await asyncio.to_thread(crm_write_wav_stereo, wavp, pcm, sr); ok, err = await asyncio.to_thread(crm_encode_audio, wavp, mp3, "mp3")
-        if not ok: print(f"[CRM] ending mp3 failed: {err}")
-        A["ending_mp3"] = mp3 if os.path.exists(mp3) else None
-        rep.append(f"✅ 終曲「{CRM_SONG_TITLE}」（自動作曲・{int(len(pcm) / sr)}秒）" if A["ending_mp3"] else "⚠️ 終曲を書き出せませんでした（オルゴールで代用）")
+        mp3 = os.path.join(wd, f"ending_{CRM_ASSET_VER}.mp3"); wavp = os.path.join(wd, "ending.wav")
+        if not (os.path.exists(mp3) and os.path.getsize(mp3) > 200_000):
+            await say(f"🎤 終曲「{CRM_SONG_TITLE}」を作曲して、歌を録音しています…")
+            def make():
+                pcm, sr, _ = crm_compose_ending(); crm_write_wav_stereo(wavp, pcm, sr); return crm_encode_audio(wavp, mp3 + ".tmp.mp3", "mp3")
+            ok, err = await asyncio.wait_for(asyncio.to_thread(make), 600)
+            if ok: os.replace(mp3 + ".tmp.mp3", mp3)
+            else: print(f"[CRM] ending mp3 failed: {err}")
+            with contextlib.suppress(Exception): os.remove(wavp)
+        A["ending_timeline"] = crm_bar_timeline(); A["ending_mp3"] = mp3 if os.path.exists(mp3) else None
+        rep.append(f"✅ 終曲「{CRM_SONG_TITLE}」（歌声入り・{int(A['ending_timeline'][-1][2]) + 7}秒）" if A["ending_mp3"] else "⚠️ 終曲を書き出せませんでした（オルゴールで代用）")
     for label, ph in (("基本の確認", ph_base), ("写真集め", ph_photos), ("画像づくり", ph_images), ("オルゴール", ph_music), ("終曲", ph_ending), ("作曲", ph_song), ("ナレーション", ph_narr)):
         await guard(label, ph())
     A["built"] = True
+    try:
+        await say("🎬 走馬灯ムービーを作っています…")
+        off = crm_officiant_of(guild, st)
+        fin = await crm_movie_make(CrmRun(guild, stage, off, dry=True)) if off else None
+        rep.append(f"✅ 走馬灯ムービー（完成・{os.path.getsize(fin['path']) / 1e6:.1f}MB）" if fin and fin.get("path") else "⚠️ 走馬灯ムービーを作れませんでした（本番は音と字幕で進みます）" + (f": {fin.get('err', '')[:80]}" if fin else ""))
+    except Exception as e:
+        print(f"[CRM] movie in build failed: {type(e).__name__}: {e}"); rep.append(f"⚠️ 走馬灯ムービーでエラー（{type(e).__name__}）")
     return rep
+
+def crm_officiant_of(guild, st):
+    return guild.get_member(int(st.get("officiant_id") or 0)) or guild.me
 
 def crm_awards(d):
     out = []
@@ -10152,6 +10171,7 @@ async def crm_prepare(guild, stage, officiant, progress=None, want_song=False):
         target = await crm_get_target(guild)
         rep.append(f"✅ 送り出す相手: **{crm_name(target)}**（`{CRM_TARGET_ID}`）" if target else f"⚠️ 相手（`{CRM_TARGET_ID}`）はこのサーバーにいません。式はできますが、送り出し（キック）は行われません")
         st["target_id"] = CRM_TARGET_ID; st["stage_cid"] = stage.id; st["officiant_id"] = officiant.id
+        if target and st.get("kicked"): st["kicked"] = False; st["scene"] = 0; st["status"] = "prep"
         if target: st["target_name"] = crm_name(target)
         await say("📚 思い出を集めています（履歴を読み込み中。数分かかることがあります）…")
         try: d = await crm_gather(guild, stage, target, say)
@@ -10226,6 +10246,10 @@ async def crm_preflight(guild, stage, officiant):
     try: import numpy; ok("numpy（終曲「贈罪」を自動作曲できます）")
     except ImportError: warn("numpy が無いため、終曲はオルゴール（蛍の光）になります → `!儀式 音声セットアップ` で入ります")
     ok("AI（Gemini）") if (API_KEYS and cv_quota_ok()) else warn("AIが使えません（キー未設定か上限）→ 手紙や脚本はテンプレートで代用されます")
+    if me.guild_permissions.move_members or me.guild_permissions.administrator: ok("BOTの「メンバーを移動」権限（VCへの集合に使います）")
+    else: warn("BOTに「メンバーを移動」権限がありません → 別のVCにいる人を自動で集められません（参加ボタンは使えます）")
+    mv = (crm_assets.get(gid, {}).get("fin") or {}).get("path")
+    ok("走馬灯ムービー: 作成済み") if mv else lines.append("ℹ️ 走馬灯ムービー: まだありません（`!儀式 準備` で作ります）")
     ch = song_chain(); (ok("作曲エンジン: " + "、".join(SONG_ENGINE_NAMES[e] for e in ch) + "（`!儀式 準備 曲` で送別の歌を作れます）") if ch else lines.append("ℹ️ 作曲エンジン未設定（オルゴールで進みます）"))
     try:
         os.makedirs(CRM_DIR, exist_ok=True); p = os.path.join(CRM_DIR, ".w"); open(p, "w").write("x"); os.remove(p); ok("保存先の書き込み")
@@ -10253,6 +10277,8 @@ class CrmRun:
         self.task = None; self.panel = None; self.cur = "準備中"; self.idx = 0; self.fails = []
         self.participants = {}; self.candles = {}; self.quiz = Counter(); self.boss_mvp = []; self.last_words = ""; self.off_words = ""
         self.hush_prev = None; self.kicked = False; self.sent_off = False; self.target = None; self.movie_task = None
+        self.vc_cid = 0; self.vc_error = ""; self.vc_lock = asyncio.Lock(); self.bgm_task = None; self.bgm_off = False
+        self.scene_task = None; self.moved = False; self.sending = False; self.key = ""
     st = property(lambda s: crm_state(s.guild.id))
     A = property(lambda s: crm_assets.setdefault(s.guild.id, {}))
     d = property(lambda s: crm_state(s.guild.id)["data"])
@@ -10297,6 +10323,39 @@ async def crm_post(run, title, desc="", img=None, imgname="img.png", fields=(), 
 def crm_bar(v, n=10): k = max(0, min(n, round(v / 100 * n))); return "█" * k + "░" * (n - k)
 
 # ---------- 進行パネル ----------
+async def crm_move(run, ch):
+    """式の会場を別のテキストの部屋に移して、いまの場面から続ける → (成功?, 説明)"""
+    if ch.id == run.channel.id: return False, "すでにそこが会場です。"
+    p = ch.permissions_for(run.guild.me)
+    if not (p.view_channel and p.send_messages and p.embed_links and p.attach_files): return False, f"#{ch.name} で、BOTの権限（送信・埋め込み・添付）が足りません。"
+    old = run.channel
+    if not run.dry:
+        if run.hush_prev is None: cv_hush.pop(old.id, None)
+        else: cv_hush[old.id] = run.hush_prev
+        run.hush_prev = cv_hush.get(ch.id); cv_hush[ch.id] = time.time() + 6 * 3600
+        run.st["stage_cid"] = ch.id; crm_save(run.guild.id)
+    run.channel = ch
+    with contextlib.suppress(Exception): await crm_send(old, content=f"📍 会場が <#{ch.id}> に移りました。続きはそちらで。")
+    with contextlib.suppress(Exception):
+        if run.panel: await run.panel.edit(view=None)
+    run.panel = await crm_send(ch, embed=crm_emb("🎛️ 進行パネル", f"会場をここに移しました。**{run.cur}** から続けます。", 0x4CAF50), view=CrmPanelView(run))
+    # 最終章は曲を止めずに表示先だけ移る。送り出しの処理中はやり直さない
+    if run.key != "finale" and not run.sending and run.scene_task and not run.scene_task.done(): run.moved = True; run.scene_task.cancel()
+    return True, f"<#{ch.id}> に移しました。"
+
+class CrmMoveView(discord.ui.View):
+    def __init__(self, run): super().__init__(timeout=120); self.run = run
+    @discord.ui.select(cls=discord.ui.ChannelSelect, channel_types=[discord.ChannelType.text, discord.ChannelType.voice], placeholder="移動先の部屋を選ぶ")
+    async def pick(self, i, sel):
+        if not crm_can_conduct(self.run, i.user): await i.response.send_message("⚠️ 進行役だけが操作できます。", ephemeral=True); return
+        await i.response.defer(ephemeral=True, thinking=True)
+        ch = i.guild.get_channel(sel.values[0].id)
+        if self.run.finished: msg = "式はもう終わっています。"
+        else:
+            if isinstance(ch, discord.VoiceChannel): await crm_vc_ensure(self.run, ch)
+            msg = (await crm_move(self.run, ch))[1]
+        await i.followup.send(msg, ephemeral=True)
+
 class CrmPanelView(discord.ui.View):
     def __init__(self, run): super().__init__(timeout=None); self.run = run
     async def interaction_check(self, i):
@@ -10308,6 +10367,16 @@ class CrmPanelView(discord.ui.View):
     async def b_pause(self, i, b): self.run.running.clear(); await i.response.send_message("⏸️ 一時停止しました。再開するには ▶️ を押してください。", ephemeral=True)
     @discord.ui.button(label="再開", emoji="▶️", style=discord.ButtonStyle.success)
     async def b_resume(self, i, b): self.run.running.set(); await i.response.send_message("▶️ 再開します。", ephemeral=True)
+    @discord.ui.button(label="VCに集合", emoji="🔊", style=discord.ButtonStyle.secondary, row=1)
+    async def b_vc(self, i, b):
+        await i.response.defer(ephemeral=True, thinking=True)
+        vs = getattr(i.user, "voice", None)
+        if vs and vs.channel: await crm_vc_ensure(self.run, vs.channel)
+        vc = await crm_vc_invite(self.run, ping=True); n = await crm_move_members(self.run, crm_party(self.run)) if vc else 0
+        await i.followup.send(f"🔊 呼びかけました（{n}人を移動）。" if vc else f"⚠️ {self.run.vc_error[:300]}", ephemeral=True)
+    @discord.ui.button(label="場所を移す", emoji="📍", style=discord.ButtonStyle.secondary, row=1)
+    async def b_move(self, i, b):
+        await i.response.send_message("📍 移動先を選んでください（いまの場面から続きます）。", view=CrmMoveView(self.run), ephemeral=True)
     @discord.ui.button(label="中止", emoji="🛑", style=discord.ButtonStyle.danger)
     async def b_stop(self, i, b):
         v = MnConfirm(i.user.id); await i.response.send_message("🛑 式を中止しますか？（`!儀式 再開` で続きから再開できます）", view=v, ephemeral=True); await v.wait()
@@ -10324,6 +10393,8 @@ async def crm_panel_update(run, final=False):
 async def crm_abort(run, why=""):
     run.abort = True; run.running.set(); run.skip.set()
     if run.task and not run.task.done() and run.task is not asyncio.current_task(): run.task.cancel()
+    with contextlib.suppress(Exception):
+        if run.guild.voice_client: run.guild.voice_client.stop()
     with contextlib.suppress(Exception): await crm_send(run.channel, content=f"🛑 式を中止しました。{why}\n" + ("" if run.dry else "続きから再開するには `!儀式 再開`"))
 
 # ---------- 全チャンネル放送 ----------
@@ -10734,33 +10805,112 @@ async def sc_lastwords(run):
     if not run.last_words: await crm_post(run, "🎤 最後のひとこと", "今日は言葉が届かなかったようです。大丈夫、気持ちはちゃんとみんなに伝わっています。", color=0xF0BE5A)
 
 # ---------- 場面: ボイスチャット（トリ） ----------
+def crm_humans(ch): return [m for m in ch.members if not m.bot] if ch else []
+
+def crm_vc_ok(g, c):
+    p = c.permissions_for(g.me); return p.view_channel and p.connect and p.speak
+
 def crm_pick_vc(run):
+    """式に使うVC。指定 → 進行役 → 主役 → 人がいちばん多い所 → 誰もいなくても入れる所（必ずどこかに入る）"""
     g = run.guild; cands = []
+    if run.vc_cid: cands.append(g.get_channel(run.vc_cid))
     for u in (run.officiant, run.target):
         vs = getattr(u, "voice", None)
         if vs and vs.channel: cands.append(vs.channel)
-    best = max(g.voice_channels, key=lambda c: sum(1 for m in c.members if not m.bot), default=None)
-    if best and any(not m.bot for m in best.members): cands.append(best)
+    cands += sorted(g.voice_channels, key=lambda c: -len(crm_humans(c)))
     for c in cands:
-        p = c.permissions_for(g.me)
-        if p.view_channel and p.connect and p.speak: return c
+        if c and c != g.afk_channel and crm_vc_ok(g, c): return c
     return None
 
-def crm_play_begin(vc, path, boost=False, limit=None):
+async def crm_vc_ensure(run, channel=None):
+    """BOTをVCに入れる（入っていれば使い回し、指定があれば移動）。3回まで試す。→ voice_client または None"""
+    ok, why = crm_voice_report()
+    if not ok: run.vc_error = why; return None
+    async with run.vc_lock:
+        g = run.guild; vc = g.voice_client
+        target = channel or (vc.channel if vc and vc.is_connected() else crm_pick_vc(run))
+        if not target: run.vc_error = "BOTが入れるボイスチャンネルがありません（BOTに「接続」「発言」権限を付けてください）"; return None
+        for attempt in range(3):
+            try:
+                vc = g.voice_client
+                if vc and vc.is_connected():
+                    if vc.channel.id != target.id: await vc.move_to(target); await asyncio.sleep(1.0)
+                else:
+                    if vc:
+                        with contextlib.suppress(Exception): await vc.disconnect(force=True)
+                    vc = await target.connect(timeout=30, reconnect=True, self_deaf=True); await asyncio.sleep(1.5)
+                run.vc_cid = target.id; run.vc_error = ""; return vc
+            except Exception as e:
+                run.vc_error = f"{type(e).__name__}: {str(e)[:100]}"; print(f"[CRM] voice connect {attempt + 1} failed: {run.vc_error}")
+                with contextlib.suppress(Exception):
+                    if g.voice_client: await g.voice_client.disconnect(force=True)
+                await asyncio.sleep(2.0)
+        return None
+
+async def crm_move_members(run, members):
+    """別のVCにいる人を、式のVCへ移動する（VCに接続していない人は、Discordの仕様で動かせない）→ 移動した人数"""
+    dest = run.guild.get_channel(run.vc_cid or 0); n = 0
+    if not dest or not run.guild.me.guild_permissions.move_members: return 0
+    for m in members:
+        vs = getattr(m, "voice", None)
+        if m and not m.bot and vs and vs.channel and vs.channel.id != dest.id:
+            try: await m.move_to(dest, reason="最後の儀式の集合"); n += 1
+            except Exception as e: print(f"[CRM] move member failed: {type(e).__name__}")
+    return n
+
+def crm_party(run):
+    ids = [run.officiant.id] if run.dry else [run.officiant.id, CRM_TARGET_ID] + list(run.participants)      # リハーサルは本人を呼ばない
+    return [m for m in (run.guild.get_member(i) for i in dict.fromkeys(ids)) if m and not m.bot]
+
+class CrmVcView(discord.ui.View):
+    def __init__(self, run, dest):
+        super().__init__(timeout=None); self.run = run
+        self.add_item(discord.ui.Button(label=f"🔊 {dest.name} に入る"[:80], url=f"https://discord.com/channels/{run.guild.id}/{dest.id}"))
+    @discord.ui.button(label="自分を移動してもらう", emoji="🚶", style=discord.ButtonStyle.primary)
+    async def me_(self, i, b):
+        vs = getattr(i.user, "voice", None)
+        if not (vs and vs.channel): await i.response.send_message("どこかのVCに入っていれば移動できます。まだの人は、隣の「VCに入る」を押して参加してください。", ephemeral=True); return
+        await i.response.defer(ephemeral=True, thinking=True)
+        n = await crm_move_members(self.run, [i.user])
+        await i.followup.send("🚶 移動しました。" if n else "移動の必要がないか、BOTに「メンバーを移動」権限がありません。", ephemeral=True)
+
+async def crm_vc_invite(run, ping=False):
+    """VCへの案内（参加ボタンつき）を式の部屋に出す"""
+    vc = await crm_vc_ensure(run)
+    if not vc:
+        await crm_post(run, "🔇 ボイスチャットに入れませんでした", f"{run.vc_error[:600]}\n直したあと `!儀式 集合` で呼び直せます。式は続けます（映像は動画ファイルで届きます）。", color=0xD9534F); return None
+    dest = vc.channel; users = crm_party(run)[:20] if (ping and not run.dry) else []
+    await crm_send(run.channel, content=" ".join(m.mention for m in users) or None, mention_users=users or None, view=CrmVcView(run, dest),
+                   embed=crm_emb("🔊 ボイスチャットに集まってください", f"ポチは <#{dest.id}> にいます。\n下のボタンから参加できます。音楽と歌はここで流れます。", 0x3A6EA5))
+    return vc
+
+def crm_play_begin(vc, path, boost=False, limit=None, seek=0.0, volume=None):
     """VCで再生を始める（待たない）。終わると done がセットされる"""
     loop = asyncio.get_running_loop(); done = asyncio.Event()
     def after(err):
         if err: print(f"[CRM] play error: {err}")
         loop.call_soon_threadsafe(done.set)
-    opt = "-af volume=1.8,alimiter=limit=0.97" if boost else "-af volume=1.1,alimiter=limit=0.97"
+    vol = volume if volume is not None else (1.8 if boost else 1.15)
+    opt = f"-af volume={vol},alimiter=limit=0.97"
     if limit: opt += f" -t {int(limit)}"
-    vc.play(discord.FFmpegOpusAudio(path, executable=crm_ffmpeg(), options=opt), after=after); return done
+    if vc.is_playing() or vc.is_paused(): vc.stop()
+    vc.play(discord.FFmpegOpusAudio(path, executable=crm_ffmpeg(), before_options=(f"-ss {seek:.2f}" if seek > 0.1 else None), options=opt), after=after); return done
 
 async def crm_play(vc, path, max_wait, boost=False, limit=None):
     done = crm_play_begin(vc, path, boost, limit)
     try: await asyncio.wait_for(done.wait(), max_wait)
     except asyncio.TimeoutError:
         with contextlib.suppress(Exception): vc.stop()
+
+async def crm_bgm_loop(run):
+    """最終章までのあいだ、VCで小さくオルゴールを流し続ける"""
+    while not run.finished and not run.abort and not run.bgm_off:
+        try:
+            vc = run.guild.voice_client; path = run.A.get("box_mp3")
+            if vc and vc.is_connected() and path and os.path.exists(path) and run.running.is_set() and not vc.is_playing() and not vc.is_paused():
+                crm_play_begin(vc, path, volume=0.22)
+        except Exception as e: print(f"[CRM] bgm failed: {type(e).__name__}: {e}")
+        await asyncio.sleep(3)
 
 # ---------------------------------------------------------------------
 # エンディング曲「贈罪」（ぞうざい）
@@ -10780,6 +10930,7 @@ CRM_LYRICS = [
     ("final", ["ありがとう それが君の罪状", "消えない記憶を 置いていった罪", "赦すよ 全部 ずっと忘れない", "おかえり、が言える日まで ここにいる"]),
     ("outro", ["行ってらっしゃい", "そして いつか、おかえり"]),
 ]
+CRM_ASSET_VER = "v3"
 CRM_LYRIC_TAGS = {"verse1": "[Verse 1]", "pre": "[Pre-Chorus]", "chorus": "[Chorus]", "verse2": "[Verse 2]", "bridge": "[Bridge]", "final": "[Final Chorus]", "outro": "[Outro]"}
 CRM_SONG_STYLE = ("Japanese emotional pop-rock ballad, Vocaloid-style synthetic voices, bright clear electronic vocals with group chorus harmonies, piano and strings, "
                   "gentle intro, building pre-chorus, powerful chorus, quiet bridge, key change into the final chorus, tearful and hopeful, 66 bpm, polished modern mix")
@@ -10825,7 +10976,176 @@ _MEL_A = [(76, 2), (79, 1), (76, 1), (74, 2), (71, 1), (74, 1), (72, 1.5), (76, 
 _MEL_B = [(79, 2), (84, 1), (83, 1), (81, 2), (79, 1), (74, 1), (76, 1), (81, 1), (84, 2), (83, 2), (79, 1), (76, 1),
           (81, 1), (84, 1), (81, 2), (79, 1), (76, 1), (72, 2), (81, 2), (79, 2), (83, 2), (86, 2)]
 
-def crm_compose_ending(sr=32000, progress=None):
+# ---- 内蔵の歌声（外部サービスなしで必ず歌う。母音・子音を合成するボカロ風の声）----
+# 1行ずつ「かな:音の高さ(MIDI):拍」。行の順番は CRM_LYRICS と同じ
+CRM_SING = {
+    "verse1": [
+        "い:64:.5 つ:67:.5 の:67:.5 ま:69:.5 に:67:.5 か:64:1.0 そ:62:.5 こ:64:.5 に:67:.5 い:64:.5 た:62:1.5",
+        "わ:64:.5 ら:65:.5 い:67:.5 ご:69:.5 え:67:.5 が:64:.75 に:64:.5 ち:64:.5 じょ:67:.5 う:67:.5 に:64:.5 な:62:.5 っ:62:.25 た:64:1.25",
+        "よ:65:.5 ふ:65:.5 か:69:.5 し:69:.5 の:67:.5 こ:65:.5 え:64:1.0 く:64:.375 だ:64:.375 ら:67:.375 な:67:.375 い:64:.5 は:65:.5 な:64:.5 し:62:.5",
+        "き:65:.5 づ:67:.5 け:69:.5 ば:69:.5 き:67:.5 み:69:.5 が:71:.5 ま:72:.75 ん:71:.25 な:69:.5 か:67:.5 に:65:.5 い:67:.5 た:67:1.25",
+    ],
+    "pre": [
+        "さ:69:.75 よ:69:.5 な:71:.5 ら:72:.75 わ:69:.75 ま:67:.5 だ:69:.5 い:71:.5 え:72:.5 な:71:.5 く:69:.5 て:71:1.25",
+        "ま:69:.5 た:71:.5 ね:72:.75 だ:72:.5 け:71:.5 お:69:.5 な:69:.375 ん:69:.375 ど:71:.375 も:72:.375 う:72:.375 っ:72:.25 て:71:.375 わ:72:.375 け:74:.5 し:72:.375 た:74:1.0",
+    ],
+    "chorus": [
+        "あ:67:.5 り:72:.5 が:74:.5 と:76:1.25 う:76:.75 そ:74:.375 れ:72:.375 が:74:.375 き:76:.375 み:74:.5 の:72:.5 ざ:74:.5 い:72:.25 じょ:74:.75 う:71:.75",
+        "ぼ:69:.375 く:71:.375 ら:72:.5 の:72:.5 こ:76:.5 こ:74:.5 ろ:72:.5 お:69:.5 ぜ:71:.5 ん:71:.25 ぶ:72:.5 ぬ:74:.5 す:76:.5 ん:74:.25 で:72:.375 い:71:.375 っ:71:.25 た:71:.75",
+        "ゆ:69:.5 る:72:.5 す:74:.5 よ:77:1.0 ぜ:76:.5 ん:74:.25 ぶ:72:.75 わ:72:.375 ら:74:.375 い:76:.375 ば:76:.375 な:74:.375 し:72:.375 に:74:.375 し:72:.375 て:76:.75",
+        "い:72:.375 っ:72:.25 て:74:.375 ら:76:.375 っ:76:.25 しゃ:77:1.0 い:76:.5 き:72:.375 み:74:.375 の:76:.375 あ:77:.5 た:76:.375 ら:74:.375 し:72:.375 い:74:.375 そ:76:.5 ら:74:.5 え:74:1.0",
+    ],
+    "verse2": [
+        "さ:64:.5 い:67:.5 しょ:67:.5 の:69:.5 ひ:67:.5 と:64:.5 こ:62:.5 と:64:.75 お:64:.5 ぼ:67:.5 え:69:.5 て:67:.5 る:64:.5 よ:62:1.25",
+        "ぎ:64:.5 こ:65:.5 ち:67:.5 な:69:.5 く:67:.5 う:64:.5 っ:64:.25 た:64:.75 は:67:.75 じ:69:.5 め:71:.75 ま:69:.5 し:67:.5 て:64:1.0",
+        "い:65:.5 つ:67:.5 し:69:.5 か:69:.5 へ:72:.75 ん:69:.25 じ:67:.5 お:65:.5 ま:64:.75 つ:64:.5 よ:67:.75 る:69:.5 が:67:1.0",
+        "ぼ:65:.5 く:67:.5 ら:69:.5 の:69:.5 か:72:.75 え:71:.5 る:69:.5 ば:71:.75 しょ:74:.75 に:71:.5 な:69:.5 っ:69:.25 て:67:.5 た:67:.75",
+    ],
+    "bridge": [
+        "さ:69:.25 み:71:.25 し:72:.25 い:72:.25 な:71:.25 ん:69:.25 て:71:.5 い:67:.25 わ:69:.25 な:71:.25 い:71:.25 つ:72:.25 も:71:.25 り:69:.25 で:69:.25",
+        "こ:65:.2 ぼ:67:.2 れ:69:.2 た:69:.2 こ:72:.2 と:70:.2 ば:69:.3 が:67:.2 が:69:.2 め:69:.2 ん:69:.1 お:67:.2 に:69:.2 じ:72:.3 ま:70:.2 せ:69:.2 る:69:.4",
+        "そ:67:.25 れ:69:.25 で:71:.25 も:72:.5 わ:72:.25 ら:74:.25 っ:74:.125 て:76:.25 お:74:.25 く:72:.25 り:71:.25 だ:72:.25 す:74:.25 よ:76:.5",
+        "き:74:.25 み:74:.25 が:76:.25 き:74:.25 み:74:.25 で:76:.25 い:71:.25 ら:72:.25 れ:74:.25 る:74:.25 ば:76:.25 しょ:77:.5 え:79:.625",
+    ],
+    "final": [
+        "あ:67:.5 り:72:.5 が:74:.5 と:76:1.25 う:76:.75 そ:74:.375 れ:72:.375 が:74:.375 き:76:.375 み:74:.5 の:72:.5 ざ:74:.5 い:72:.25 じょ:74:.75 う:71:.75",
+        "き:69:.5 え:72:.5 な:72:.5 い:74:.5 き:76:.75 お:74:.5 く:72:.5 お:69:.5 お:71:.5 い:72:.5 て:74:.5 い:76:.5 っ:76:.25 た:74:.5 つ:72:.375 み:71:1.0",
+        "ゆ:69:.5 る:72:.5 す:74:.5 よ:77:1.0 ぜ:76:.5 ん:74:.25 ぶ:72:.75 ず:74:.5 っ:74:.25 と:76:.5 わ:74:.5 す:72:.5 れ:74:.5 な:72:.5 い:76:.75",
+        "お:72:.375 か:74:.375 え:76:.5 り:77:.75 が:76:.5 い:74:.375 え:72:.375 る:74:.375 ひ:76:.5 ま:77:.5 で:76:.75 こ:74:.375 こ:72:.375 に:76:.5 い:74:.375 る:74:.75",
+    ],
+    "outro": [
+        "い:72:.75 っ:72:.25 て:74:.75 ら:76:.75 っ:76:.25 しゃ:77:1.75 い:76:2.5",
+        "そ:69:.5 し:71:.5 て:72:1.0 い:72:.5 つ:74:.5 か:76:1.5 お:74:.5 か:72:.5 え:74:.75 り:72:1.5",
+    ],
+}
+_CRM_VOWEL = {"a": (850, 1220, 2810), "i": (320, 2700, 3300), "u": (360, 1350, 2500), "e": (520, 2150, 2900), "o": (500, 900, 2830), "n": (280, 1100, 2400)}
+_CRM_KANA = {}
+for _v, _chars in (("a", "あかさたなはまやらわがざだばぱ"), ("i", "いきしちにひみりぎじぢびぴ"), ("u", "うくすつぬふむゆるぐずづぶぷ"), ("e", "えけせてねへめれげぜでべぺ"), ("o", "おこそとのほもよろをごぞどぼぽ")):
+    for _c, _k in zip(_chars, {"a": ["", "k", "s", "t", "n", "h", "m", "y", "r", "w", "g", "z", "d", "b", "p"], "i": ["", "k", "sh", "ch", "n", "h", "m", "r", "g", "j", "j", "b", "p"],
+                               "u": ["", "k", "s", "ts", "n", "f", "m", "y", "r", "g", "z", "z", "b", "p"], "e": ["", "k", "s", "t", "n", "h", "m", "r", "g", "z", "d", "b", "p"],
+                               "o": ["", "k", "s", "t", "n", "h", "m", "y", "r", "o", "g", "z", "d", "b", "p"]}[_v]):
+        _CRM_KANA[_c] = ("" if _k == "o" else _k, _v)
+
+def crm_sing_parse(line):
+    """'かな:MIDI:拍' の並び → [(子音, 母音, MIDI, 拍)]。っ は無音（子音 'Q'）、ん は鼻音"""
+    out = []
+    for tok in line.split():
+        k, m, b = tok.split(":"); m, b = int(m), float(b)
+        if k == "っ": out.append(("Q", "u", m, b))
+        elif k == "ん": out.append(("", "n", m, b))
+        elif len(k) == 2:
+            c, _ = _CRM_KANA.get(k[0], ("", "i")); v = {"ゃ": "a", "ゅ": "u", "ょ": "o"}[k[1]]
+            out.append((c if c in ("sh", "ch", "j") else c + "y", v, m, b))
+        else:
+            c, v = _CRM_KANA.get(k, ("", "a")); out.append((c, v, m, b))
+    return out
+
+def crm_sing_line(notes, beat, sr, rng, shift=0):
+    """1行ぶんを歌う → float32 モノラル"""
+    import numpy as np
+    total = sum(n[3] for n in notes) * beat; N = int(total * sr) + int(.25 * sr)
+    f0 = np.zeros(N, np.float32); amp = np.zeros(N, np.float32); F = np.zeros((3, N), np.float32); noise = np.zeros(N, np.float32); vib = np.zeros(N, np.float32)
+    def band(n, lo, hi):
+        x = rng.standard_normal(max(n, 16)); X = np.fft.rfft(x); fr = np.fft.rfftfreq(len(x), 1 / sr); X[(fr < lo) | (fr > hi)] = 0
+        y = np.fft.irfft(X, len(x)).astype(np.float32); return (y / (np.abs(y).max() + 1e-6))[:n]
+    pos = 0; last_f = None
+    for k, (c, v, midi, b) in enumerate(notes):
+        i0 = pos; n = int(b * beat * sr); pos += n; i1 = min(N, i0 + n)
+        hz = 440.0 * 2 ** ((midi + shift - 69) / 12.0); form = _CRM_VOWEL[v]
+        f0[i0:i1] = hz
+        for j in range(3): F[j, i0:i1] = form[j]
+        if c == "Q": last_f = hz; continue
+        a = np.ones(i1 - i0, np.float32) * (0.62 if v == "n" else 1.0)
+        def put_noise(dur, lo, hi, g, lead=0.0):
+            m = int(dur * sr); s = max(0, i0 - int(lead * sr)); m = min(m, N - s)
+            if m > 8: noise[s:s + m] += g * band(m, lo, hi) * np.hanning(m).astype(np.float32)
+        def mute(dur, level=0.0):
+            m = min(int(dur * sr), len(a)); a[:m] *= level
+        def glide(dur, frm):
+            m = min(int(dur * sr), i1 - i0)
+            if m > 1:
+                for j in range(3): F[j, i0:i0 + m] = np.linspace(frm[j], form[j], m, dtype=np.float32)
+        base = c[:-1] if (len(c) > 1 and c.endswith("y")) else c
+        if base in ("k",): mute(.045); put_noise(.04, 1500, 4000, .34)
+        elif base == "t": mute(.04); put_noise(.028, 3000, 7000, .30)
+        elif base == "p": mute(.05); put_noise(.025, 500, 2500, .28)
+        elif base == "s": mute(.07, .05); put_noise(.095, 4500, 9000, .26, .02)
+        elif base == "sh": mute(.07, .05); put_noise(.095, 2200, 6000, .28, .02)
+        elif base in ("ch", "ts"): mute(.055); put_noise(.07, 2500 if base == "ch" else 4200, 8000, .28)
+        elif base in ("h", "f"): mute(.05, .15); put_noise(.075, 800, 4500, .20, .015)
+        elif base in ("m", "n"): mute(.05, .5); glide(.085, _CRM_VOWEL["n"])
+        elif base == "r": mute(.025, .25); glide(.05, (400, 1500, 1900))
+        elif base == "w": glide(.09, _CRM_VOWEL["u"])
+        elif base == "y": glide(.09, _CRM_VOWEL["i"])
+        elif base in ("g", "d", "b"): mute(.035, .22); put_noise(.018, 300 if base == "b" else 1500, 1800 if base == "b" else 4500, .17); glide(.05, (250, form[1], form[2]))
+        elif base in ("z", "j"): mute(.05, .35); put_noise(.07, 3000, 7500, .16)
+        if c != base: glide(.10, _CRM_VOWEL["i"])
+        att = min(int(.014 * sr), len(a)); a[:att] *= np.linspace(0, 1, att, dtype=np.float32)
+        nxt = notes[k + 1] if k + 1 < len(notes) else None
+        if nxt is None or nxt[0] in ("Q", "k", "t", "p", "ch", "ts"):
+            rel = min(int(.05 * sr), len(a)); a[-rel:] *= np.linspace(1, 0, rel, dtype=np.float32)
+        amp[i0:i1] = a
+        if b * beat > .42:
+            d0 = i0 + int(.2 * sr); m = i1 - d0
+            if m > 0: vib[d0:i1] = np.minimum(1.0, np.arange(m, dtype=np.float32) / (.25 * sr))
+        last_f = hz
+    # 空いた所の値を埋めてから、音程と口の形をなめらかにつなぐ
+    if pos < N: f0[pos:] = last_f or 440.0; F[:, pos:] = F[:, max(pos - 1, 0)][:, None]
+    def smooth(x, ms):
+        w = max(1, int(ms / 1000 * sr)); pad = np.pad(x.astype(np.float64), (w // 2, w - w // 2), mode="edge"); cs = np.cumsum(pad)
+        return ((cs[w:] - cs[:-w]) / w).astype(np.float32)[:len(x)]
+    f0 = smooth(f0, 35); amp = smooth(amp, 8)
+    for j in range(3): F[j] = smooth(F[j], 30)
+    t = np.arange(N, dtype=np.float32) / sr
+    f0 = f0 * (1.0 + 0.013 * vib * np.sin(2 * np.pi * 5.6 * t))
+    ph = (2 * np.pi * np.cumsum(f0, dtype=np.float64) / sr) % (2 * np.pi)
+    y = np.zeros(N, np.float32); active = amp > 1e-4
+    if active.any():
+        kmax = int(min(40, 5200 / max(float(f0[active].min()), 80.0)))
+        a_ = amp[active]; f_ = f0[active]; F_ = F[:, active]; p_ = ph[active]; acc = np.zeros(len(a_), np.float32)
+        for k in range(1, kmax + 1):
+            fk = f_ * k; g = np.full(len(a_), 0.035, np.float32)
+            for j, (lv, bw) in enumerate(((1.0, 110.0), (0.62, 150.0), (0.30, 220.0))): g += lv / (1.0 + ((fk - F_[j]) / bw) ** 2)
+            acc += (g / k ** 0.55) * np.sin(k * p_).astype(np.float32) * (fk < sr * 0.45)
+        rms = float(np.sqrt(np.mean(acc ** 2))) + 1e-6
+        y[active] = acc * a_ * (0.20 / rms) + (rng.standard_normal(len(a_)) * 0.006).astype(np.float32) * a_
+    return y + noise * 0.55
+
+def crm_sing_all(timeline, sr, n_total, progress=None):
+    """区間タイムラインに合わせて全部の歌詞を歌う → (左, 右)。サビはハモリと重ね声つき"""
+    import numpy as np
+    L = np.zeros(n_total, np.float32); R = np.zeros(n_total, np.float32); beat = 60.0 / CRM_BPM; rng = np.random.default_rng(11)
+    scale = [0, 2, 4, 5, 7, 9, 11]
+    def third_below(m):
+        o, pc = divmod(m, 12)
+        if pc not in scale: return m - 3
+        i = scale.index(pc) - 2; return (o + (i // 7)) * 12 + scale[i % 7]
+    def put(sig, start, pan, gain):
+        i = int(start * sr); n = min(len(sig), n_total - i)
+        if n <= 0 or i < 0: return
+        L[i:i + n] += np.float32(gain * np.cos((pan + 1) * np.pi / 4)) * sig[:n]; R[i:i + n] += np.float32(gain * np.sin((pan + 1) * np.pi / 4)) * sig[:n]
+    for name, a, b, lk in timeline:
+        if not lk or lk not in CRM_SING: continue
+        lines = CRM_SING[lk]; seg = (b - a) / len(lines); tr = 2 if name == "last" else 0
+        for j, ln in enumerate(lines):
+            notes = crm_sing_parse(ln); t = a + j * seg
+            fit = min(1.75, (seg / beat - 0.3) / sum(n[3] for n in notes)); notes = [(c, v, m, d * fit) for c, v, m, d in notes]      # 次の行に被らないように
+            put(crm_sing_line(notes, beat, sr, rng, tr), t, 0.0, 1.0)
+            if name in ("chorus1", "chorus2", "last"):
+                harm = [(c, v, third_below(m), d) for c, v, m, d in notes]
+                put(crm_sing_line(harm, beat, sr, rng, tr), t + .012, -.5, 0.34)
+                put(crm_sing_line(notes, beat, sr, rng, tr + 0.07), t + .022, .5, 0.30)
+        if progress:
+            with contextlib.suppress(Exception): progress()
+    return L, R
+
+def crm_bar_timeline():
+    """内蔵の終曲の区間（秒）。作曲と同じ小節割り"""
+    bar = 4 * 60.0 / CRM_BPM; t = 0; out = []
+    for name, nb, lk in CRM_SECTIONS: out.append((name, t * bar, (t + nb) * bar, lk)); t += nb
+    return out
+
+def crm_compose_ending(sr=32000, progress=None, vocal=True):
     """終曲を合成して (ステレオint16配列, サンプルレート, 区間タイムライン) を返す。numpy が無ければ ImportError"""
     import numpy as np
     beat = 60.0 / CRM_BPM; bar = 4 * beat; total_bars = sum(b for _, b, _ in CRM_SECTIONS); n_total = int((total_bars * bar + 7.0) * sr)
@@ -10865,11 +11185,11 @@ def crm_compose_ending(sr=32000, progress=None):
         # メロディ
         mel = {"verseA": _MEL_A, "verseB": _MEL_A, "verseC": _MEL_A, "chorus1": _MEL_B, "chorus2": _MEL_B, "last": _MEL_B}.get(name)
         if mel and lv[1] > 0:
-            t = t0
+            t = t0; mgain = lv[1] * (0.13 if (vocal and lk) else 1.0)     # 歌がある区間は、ベルの旋律を控えめにして声を立てる
             for mm, bt in mel:
                 d_ = bt * beat
-                put(tone(hz(mm + tr), max(1.4, d_ + .6), BELL, max(.6, d_ * .55)), t, 0.0, lv[1])
-                if name in ("chorus1", "chorus2", "last"): put(tone(hz(mm + tr + 12), max(1.2, d_ + .3), BELL, max(.5, d_ * .4)), t + .02, .35, lv[1] * .22)
+                put(tone(hz(mm + tr), max(1.4, d_ + .6), BELL, max(.6, d_ * .55)), t, 0.0, mgain)
+                if name in ("chorus1", "chorus2", "last"): put(tone(hz(mm + tr + 12), max(1.2, d_ + .3), BELL, max(.5, d_ * .4)), t + .02, .35, mgain * .22)
                 t += d_
         if progress and si % 3 == 0:
             with contextlib.suppress(Exception): progress()
@@ -10878,6 +11198,9 @@ def crm_compose_ending(sr=32000, progress=None):
     te = total_bars * bar
     for j, nn in enumerate((72, 76, 79, 84)): put(tone(hz(nn), 6.0, BELL, 2.4, rel=1.5), te - 0.2 + j * .12, (-.3 if j % 2 else .3), .30)
     for j, nn in enumerate((48, 60, 64, 67)): put(tone(hz(nn), 6.5, PAD, 4.0, atk=.9, rel=2.5), te - .5, (-.4 if j % 2 else .4), .26)
+    if vocal:
+        L *= np.float32(0.72); R *= np.float32(0.72)      # 伴奏を一段下げて、歌を前に出す
+        vl, vr = crm_sing_all(timeline, sr, n_total, progress); L += vl * np.float32(1.5); R += vr * np.float32(1.5); del vl, vr
     # 残響（3つのエコー）→ ゆるい音量調整
     for dly, g in ((.19, .30), (.37, .20), (.61, .13)):
         d_ = int(dly * sr); L[d_:] += g * L[:-d_].copy(); R[d_:] += g * R[:-d_].copy()
@@ -11013,7 +11336,7 @@ def crm_mv_script(d, T, yose, names, nphotos):
     L = lambda t, size=44, col=WHITE: (t, size, col)
     # 1 イントロ
     add("intro", {"k": "black", "lines": [L(cine[0], 40)]}, 3); add("intro", {"k": "black", "lines": [L(cine[1], 40)]}, 3)
-    add("intro", {"k": "title", "big": CRM_SONG_TITLE, "sub": f"― {nm} さんへ ―", "credit": "作詞・作曲 ポチ ／ ボーカル AI歌声（ボカロ風）" if d.get("_vocal") else "作詞・作曲 ポチ ／ 編曲 ポチ"}, 5)
+    add("intro", {"k": "title", "big": CRM_SONG_TITLE, "sub": f"― {nm} さんへ ―", "credit": ("作詞・作曲 ポチ ／ ボーカル ポチの合成ボイス" if d.get("_builtin") else "作詞・作曲 ポチ ／ ボーカル AI歌声（ボカロ風）") if d.get("_vocal") else "作詞・作曲 ポチ ／ 編曲 ポチ"}, 5)
     # 2 出会い
     j = d.get("joined") or d.get("created")
     if j: add("verseA", {"k": "date", "head": "あなたが来てくれた日", "big": crm_fmt_date(j), "sub": f"それから {crm_days_text(d.get('days_here', 1))}"}, 4)
@@ -11107,40 +11430,55 @@ def crm_mv_keyframes(shots, sched, min_gap=3.6):
     return out
 
 def crm_mv_make_video(shots, total, audio_path, out_path, sched=None, max_sec=None, target_bytes=9_000_000, progress=None):
-    """MP4（保存版）。フレームを1枚ずつ作って ffmpeg に流し込む。→ (成功?, 説明, 作ったフレーム数, 秒)"""
-    import bisect
+    """MP4（保存版）。静止画と短いクロスフェードだけを作って ffmpeg に並べさせる（全コマを描かないので速い）。→ (成功?, 説明, 作った画像数, 秒)"""
     ff = crm_ffmpeg()
     if not ff: return False, "ffmpegが見つかりません", 0, 0.0
-    W, H, fps = CRM_MV_W, CRM_MV_H, CRM_MV_FPS; secs = min(total, max_sec) if max_sec else total; nfr = int(secs * fps)
-    abit = 64; vk = int(max(60, min(900, (target_bytes * 8 / 1000) / max(secs, 1) - abit - 6)))
-    cmd = [ff, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
-    if audio_path and os.path.exists(audio_path): cmd += ["-i", audio_path]
-    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-b:v", f"{vk}k", "-maxrate", f"{int(vk * 1.35)}k", "-bufsize", f"{vk * 3}k", "-g", str(fps * 4)]
-    if audio_path and os.path.exists(audio_path): cmd += ["-c:a", "aac", "-b:a", f"{abit}k", "-ac", "2", "-shortest"]
-    cmd += ["-t", f"{secs:.2f}", "-movflags", "+faststart", out_path]
-    starts = [s["t0"] for s in shots]; subs = {}; t_start = time.time(); errf = tempfile.TemporaryFile()
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errf); XF = 0.9; written = 0
+    W, H, FPS, XF = CRM_MV_W, CRM_MV_H, 8, 4
+    secs = min(total, max_sec) if max_sec else total; t_start = time.time()
+    abit = 96; vk = int(max(80, min(900, (target_bytes * 8 / 1000) / max(secs, 1) - abit - 10)))
+    td = tempfile.mkdtemp(prefix="crm_mv_"); entries = []; count = 0; subs = {}
+    def add(img, dur):
+        nonlocal count
+        path = os.path.join(td, f"f{count:05d}.jpg"); img.save(path, "JPEG", quality=88); count += 1
+        entries.append((path, dur))
+    def titled(base, t):
+        cur = next((ln for a, b, ln in (sched or []) if a <= t <= b), None)
+        if not cur: return base
+        if cur not in subs: subs[cur] = crm_mv_subtitle(cur)
+        fr = base.copy(); fr.paste(subs[cur], (0, 0), subs[cur]); return fr
     try:
-        for i in range(nfr):
-            t = i / fps; k = max(0, bisect.bisect_right(starts, t) - 1); sh = shots[k]; u = t - sh["t0"]; p = min(1.0, u / max(sh["dur"], .1)); fr = crm_mv_crop(sh, p, k)
-            if k + 1 < len(shots) and u > sh["dur"] - XF: fr = Image.blend(fr, crm_mv_crop(shots[k + 1], 0.0, k + 1), min(1.0, (u - (sh["dur"] - XF)) / XF))
-            if t < 1.2: fr = Image.blend(Image.new("RGB", fr.size, (0, 0, 0)), fr, t / 1.2)
-            if secs - t < 2.5 and not max_sec: fr = Image.blend(Image.new("RGB", fr.size, (0, 0, 0)), fr, max(0.0, (secs - t) / 2.5))
-            if sched:
-                cur = next((ln for a, b, ln in sched if a <= t <= b), None)
-                if cur:
-                    if cur not in subs: subs[cur] = crm_mv_subtitle(cur)
-                    fr = fr.convert("RGB"); fr.paste(subs[cur], (0, 0), subs[cur])
-            proc.stdin.write(fr.convert("RGB").tobytes()); written += 1
-            if progress and i % 240 == 0:
-                with contextlib.suppress(Exception): progress(i / nfr)
-        proc.stdin.close(); rc = proc.wait(timeout=600)
+        prev = Image.new("RGB", (W, H), (0, 0, 0))
+        for k, sh in enumerate(shots):
+            a = sh["t0"]; b = shots[k + 1]["t0"] if k + 1 < len(shots) else secs; b = min(b, secs)
+            if b - a <= 0.05: continue
+            base = crm_mv_crop(sh, 0.5, k).convert("RGB")
+            xf = min(XF / FPS, (b - a) / 2); first = titled(base, a + xf)
+            for i in range(1, XF + 1): add(Image.blend(prev, first, i / (XF + 1)), xf / XF)
+            marks = sorted({a + xf, b} | {x for s, e, _ in (sched or []) for x in (s, e) if a + xf < x < b})
+            for m0, m1 in zip(marks, marks[1:]):
+                if m1 - m0 >= 0.02: add(titled(base, (m0 + m1) / 2), m1 - m0)
+            prev = titled(base, b - 0.2)
+            if progress:
+                with contextlib.suppress(Exception): progress((k + 1) / max(1, len(shots)) * 0.6)
+        if not entries: return False, "場面がありません", 0, time.time() - t_start
+        if not max_sec:
+            for i in range(1, 9): add(Image.blend(prev, Image.new("RGB", (W, H), (0, 0, 0)), i / 8), 0.25)
+        lst = os.path.join(td, "list.txt")
+        with open(lst, "w", encoding="utf-8") as f:
+            for path, dur in entries: f.write(f"file '{path}'\nduration {dur:.3f}\n")
+            f.write(f"file '{entries[-1][0]}'\n")
+        has_a = bool(audio_path and os.path.exists(audio_path))
+        cmd = [ff, "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", lst]
+        if has_a: cmd += ["-i", audio_path]
+        cmd += ["-vf", f"fps={FPS},format=yuv420p", "-c:v", "libx264", "-preset", "superfast", "-tune", "stillimage", "-crf", "26", "-maxrate", f"{vk}k", "-bufsize", f"{vk * 4}k", "-g", str(FPS * 8), "-threads", "2"]
+        if has_a: cmd += ["-c:a", "aac", "-b:a", f"{abit}k", "-ac", "2"]
+        cmd += ["-t", f"{secs:.2f}", "-movflags", "+faststart", out_path]
+        ok, err = crm_run(cmd, 900)
+        ok = ok and os.path.exists(out_path) and os.path.getsize(out_path) > 20_000
+        return ok, ("" if ok else err), count, time.time() - t_start
     except Exception as e:
-        with contextlib.suppress(Exception): proc.kill()
-        return False, f"{type(e).__name__}: {str(e)[:80]}", written, time.time() - t_start
-    errf.seek(0); err = errf.read()[-300:].decode("utf-8", "replace"); errf.close()
-    ok = rc == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 20_000
-    return ok, ("" if ok else err), written, time.time() - t_start
+        return False, f"{type(e).__name__}: {str(e)[:80]}", count, time.time() - t_start
+    finally: shutil.rmtree(td, ignore_errors=True)
 
 # ---------------------------------------------------------------------
 # 泣ける場面の追加 ＋ 最終章「走馬灯」（ボイスチャット＋ライブ映像＋保存版MP4）
@@ -11230,106 +11568,166 @@ def crm_finale_names(run):
 
 def crm_finale_build(run, audio, vocal, alen):
     """映像の台本→画像→ライブ用の静止画まで（スレッドで実行）"""
-    A, d = run.A, dict(run.d); d["_vocal"] = vocal; T = run.T
+    A, d = run.A, dict(run.d); builtin = bool(audio and audio == A.get("ending_mp3")); d["_vocal"] = vocal or builtin; d["_builtin"] = builtin; T = run.T
     humans = sorted(run.st["yose"].values(), key=lambda x: x.get("ts", 0)); yose = [{"name": h["name"], "text": h["text"]} for h in humans] or crm_shikishi_items(run.guild.id, 12)
     total = alen if alen > 20 else 225.0
-    tl = A.get("ending_timeline") if (A.get("ending_timeline") and not vocal and audio == A.get("ending_mp3")) else crm_timeline_for(total - (0.0 if vocal else 7.0 if total > 200 else 0.0))
+    tl = A.get("ending_timeline") if (builtin and A.get("ending_timeline")) else crm_timeline_for(total - (0.0 if vocal else 7.0 if total > 200 else 0.0))
     photos = A.get("photos") or []
-    script = crm_mv_script(d, T, yose, crm_finale_names(run), len(photos)); shots = crm_mv_render_shots(crm_mv_plan(script, tl, photos), photos)
+    script = crm_mv_script(d, T, yose, crm_finale_names(run), len(photos)); shots = crm_mv_plan(script, tl, photos)
+    key = hashlib.sha1(json.dumps([CRM_ASSET_VER, [s["spec"] for s in shots], [len(x) for x in photos], audio, int(total)], ensure_ascii=False, default=str).encode("utf-8")).hexdigest()[:12]
+    crm_mv_render_shots(shots, photos)
     sched = None if vocal else crm_lyric_schedule(tl); kf = crm_mv_keyframes(shots, sched)
-    return {"shots": shots, "sched": sched, "kf": kf, "total": total}
+    return {"shots": shots, "sched": sched, "kf": kf, "total": total, "key": key, "audio": audio, "vocal": vocal, "builtin": builtin, "tl": tl}
 
-async def crm_bg_movie(run, fin, audio):
-    """保存版のMP4を、式の進行の裏で作る。できたらこのチャンネルに投稿（リハーサルでは速さの測定だけ）"""
-    A = run.A; out = os.path.join(crm_work_dir(run.guild.id), "souma.mp4"); limit = (getattr(run.guild, "filesize_limit", None) or 10_485_760)
+crm_movie_locks = {}
+
+async def crm_movie_make(run):
+    """走馬灯ムービー（MP4）とライブ用の静止画を作る。同じ内容なら保存済みを使い回す。結果は A["fin"] に置く"""
+    lock = crm_movie_locks.setdefault(run.guild.id, asyncio.Lock())
+    async with lock:
+        A = run.A; audio, vocal = crm_finale_audio(run)
+        alen = await asyncio.to_thread(crm_audio_seconds, audio) if audio else 0.0
+        if not A.get("font_ok"): return None
+        fin = await asyncio.wait_for(asyncio.to_thread(crm_finale_build, run, audio, vocal, alen), 300)
+        wd = crm_work_dir(run.guild.id); out = os.path.join(wd, f"souma_{fin['key']}.mp4")
+        limit = (getattr(run.guild, "filesize_limit", None) or 10_485_760)
+        ok, err = os.path.exists(out) and os.path.getsize(out) > 20_000, ""
+        if not ok:
+            tmp = out + ".tmp.mp4"
+            ok, err, n, dt = await asyncio.to_thread(crm_mv_make_video, fin["shots"], fin["total"], audio, tmp, fin["sched"], None, int(limit * 0.82))
+            if ok and os.path.getsize(tmp) < limit - 200_000: os.replace(tmp, out); print(f"[CRM] movie made in {dt:.1f}s ({n} images)")
+            else: ok, err = False, err or "ファイルが大きすぎます"
+        del fin["shots"]      # 画像はメモリを使うので手放す
+        fin["path"] = out if ok else None; fin["err"] = err
+        A["fin"] = fin
+        if ok:
+            A["movie"] = out
+            old = sorted((os.path.join(wd, f) for f in os.listdir(wd) if f.startswith("souma_") and f.endswith(".mp4")), key=os.path.getmtime, reverse=True)
+            for f in old[3:]:      # 直近の3本は残す（上映中の版を消さない）
+                if f != out:
+                    with contextlib.suppress(Exception): os.remove(f)
+        return fin
+
+async def crm_movie_refresh(run):
+    """式の裏で、当日の寄せ書き・参列者を入れて作り直す。失敗しても準備で作った版が残る"""
+    prev = run.A.get("fin")
     try:
-        ok, err, n, dt = await asyncio.to_thread(crm_mv_make_video, fin["shots"], fin["total"], audio, out, fin["sched"], 24 if run.dry else None, int(limit * 0.86))
-        if run.dry:
-            est = fin["total"] * CRM_MV_FPS / max(n / max(dt, .1), 1)
-            await crm_post(run, "🎭 保存版ムービーの編集速度を測りました", f"{n}フレームを{dt:.0f}秒で編集（{'成功' if ok else '失敗: ' + err}）。\n本番の全編は、約 **{est / 60:.1f}分** で仕上がる見込みです。"); return
-        if ok and os.path.exists(out) and os.path.getsize(out) < limit - 200_000:
-            A["movie"] = out; await crm_post(run, "🎞️ 思い出ムービー（保存版）", f"**{run.name}** さんへ。終曲「{CRM_SONG_TITLE}」とともに。何度でも見返せます。", files=[(open(out, "rb").read(), "souma_toh.mp4")], color=0x3A6EA5)
-        else: print(f"[CRM] bg movie not posted: ok={ok} err={err}")
-    except Exception as e: print(f"[CRM] bg movie failed: {type(e).__name__}: {e}")
+        fin = await crm_movie_make(run)
+        if prev and not (fin and fin.get("path")): run.A["fin"] = prev
+    except Exception as e:
+        print(f"[CRM] movie refresh failed: {type(e).__name__}: {e}")
+        if prev: run.A["fin"] = prev
+
+async def crm_post_movie(run, fin, title, desc):
+    path = fin.get("path") if fin else None
+    if not (path and os.path.exists(path)): return False
+    with open(path, "rb") as f: data = f.read()
+    m = await crm_post(run, title, desc, files=[(data, "souma_toh.mp4")], color=0x3A6EA5)
+    return bool(m and m.attachments)
+
+async def crm_live_song(run, fin, audio):
+    """VCで終曲を流しながら、式の部屋とVCのチャット欄の画像を切り替える。一時停止・次へ・切断・会場移動に対応"""
+    total = min(fin["total"], 20) if run.dry else fin["total"]
+    start = next((a for n, a, b, _ in fin.get("tl") or [] if n == "chorus1"), 0.0) if run.dry else 0.0     # リハーサルはサビ（歌声の確認）
+    kf = fin.get("kf") or []
+    if not kf: kf = [(a, None) for a, b, ln in crm_lyric_schedule(fin.get("tl") or crm_timeline_for(fin["total"]))]
+    words = crm_lyric_schedule(fin.get("tl") or crm_timeline_for(fin["total"]))
+    msgs = {}; shown = -1; pos = start; end = start + total; done = None; retries = 0
+    async def show(jpg, desc):
+        vc = run.guild.voice_client
+        for ch in [run.channel] + ([vc.channel] if vc and vc.channel else []):
+            e = crm_emb(f"🎬 走馬灯　― {CRM_SONG_TITLE} ―", desc, 0x3A6EA5, image="attachment://f.jpg" if jpg else None, footer="🎭 リハーサル" if run.dry else None)
+            try:
+                if ch.id in msgs: await msgs[ch.id].edit(embed=e, attachments=[crm_file(jpg, "f.jpg")] if jpg else [])
+                else:
+                    m = await crm_send(ch, embed=e, files=[crm_file(jpg, "f.jpg")] if jpg else None)
+                    if m: msgs[ch.id] = m
+            except Exception as ex: print(f"[CRM] live frame failed: {type(ex).__name__}")
+    pushing = None; last = time.time(); run.skip.clear()
+    while pos < end and not run.abort:
+        if not run.running.is_set():
+            vc = run.guild.voice_client
+            if vc and vc.is_playing(): vc.pause()
+            await run.running.wait()
+            vc = run.guild.voice_client
+            if vc and vc.is_paused(): vc.resume()
+            last = time.time()
+        if run.skip.is_set(): run.skip.clear(); break
+        vc = run.guild.voice_client
+        if not (vc and vc.is_connected()):
+            vc = await crm_vc_ensure(run); done = None
+            if not vc: return False
+            last = time.time()
+        if done is None or (done.is_set() and pos < end - 4):     # 最初の再生、または途中で途切れたら続きから
+            if done is not None:
+                retries += 1
+                if retries > 4: return False
+            done = crm_play_begin(vc, audio, seek=pos, limit=max(1, end - pos)); last = time.time()
+        now = time.time(); pos += now - last; last = now
+        idx = -1
+        for k, (ts, _) in enumerate(kf):      # 送信が遅れても、いまの時刻の画像だけを出す（たまった分は飛ばす）
+            if ts <= pos: idx = k
+        if idx != shown and idx >= 0 and (pushing is None or pushing.done()):
+            shown = idx; jpg = kf[idx][1]; line = next((ln for a, b, ln in words if a <= pos + 0.5 <= b), "")
+            pushing = asyncio.create_task(show(jpg, f"♪ {line}" if line and not jpg else ""))
+        await asyncio.sleep(0.25)
+    if pushing: 
+        with contextlib.suppress(Exception): await asyncio.wait_for(pushing, 15)
+    vc = run.guild.voice_client
+    if vc and vc.is_playing(): vc.stop()
+    return True
 
 async def sc_finale(run):
-    A, T, d = run.A, run.T, run.d; nm = run.name; gname = run.guild.name
-    audio, vocal = crm_finale_audio(run); alen = crm_audio_seconds(audio) if audio else 0.0
-    vok, why = crm_voice_report(); vcc = crm_pick_vc(run) if vok else None; run.st["voice_report"] = why
-    lines = (T.get("narration") or [])[:10]; files = A.get("narr") or []
-    # ---- 告知 ----
-    if vcc: intro = (f"これが、最後の場面です。\n<#{vcc.id}> に集まってください。ナレーションと終曲「**{CRM_SONG_TITLE}**」をボイスチャットで流し、映像（走馬灯）を、**このチャンネルとVCのチャット欄**に映します。\n"
-                     "※BOTは通話で映像を配信できないため、映像は「VCのチャット欄」に映ります。画面共有で上映したい場合は、あとで投稿する保存版ムービーをお使いください。")
-    else: intro = (f"これが、最後の場面です。\n" + ("ボイスチャットを使えないため（" + why[:80] + "）、" if not vok else "式のあいだBOTが入れるVCに人がいなかったため、") + "映像ファイルでお届けします。")
-    await crm_post(run, "🎬 最終章　走馬灯", intro, color=0x3A6EA5); await run.wait(25 if vcc else 6)
-    # ---- 映像の準備（数秒）。フォントが無い／作れなかったときは、映像なしで「音とナレーション」だけ流す ----
-    fin = None
-    if A.get("font_ok"):
-        try: fin = await asyncio.wait_for(asyncio.to_thread(crm_finale_build, run, audio, vocal, alen), 180)
-        except Exception as e: print(f"[CRM] finale build failed: {type(e).__name__}: {e}")
-    if fin is None:
-        fin = {"shots": [], "sched": None, "kf": [], "total": alen if alen > 20 else 225.0}
-        await crm_post(run, "🎬 最終章", "映像（画像）を用意できなかったため、音とナレーションでお届けします。", color=0x666666)
-    live = await crm_post(run, f"🎬 走馬灯　― {CRM_SONG_TITLE} ―", "まもなく始まります。", color=0x3A6EA5)
-    vcm = None; vc = None; played_file = False
-    async def push(jpg, title=None, desc=""):
-        e = crm_emb(title or f"🎬 走馬灯　― {CRM_SONG_TITLE} ―", desc, 0x3A6EA5, image="attachment://f.jpg" if jpg else None, footer="🎭 リハーサル" if run.dry else None)
-        await asyncio.gather(*[m_.edit(embed=e, attachments=[crm_file(jpg, "f.jpg")] if jpg else []) for m_ in (live, vcm) if m_], return_exceptions=True)
-    async def say(line):
-        e = crm_emb("🎙️ ナレーション", f"「{line}」", 0x3A6EA5)
-        await asyncio.gather(*[m_.edit(embed=e, attachments=[]) for m_ in (live, vcm) if m_], return_exceptions=True)
+    A, T = run.A, run.T; nm = run.name; run.bgm_off = True
+    if run.bgm_task: run.bgm_task.cancel()
+    # 映像は「準備」と式の裏で作り済み。ここでは待たせない（まだ1本も無いときだけ、少し待つ）
+    fin = A.get("fin")
+    if not fin:
+        task = run.movie_task or asyncio.create_task(crm_movie_refresh(run)); run.movie_task = task
+        with contextlib.suppress(Exception): await asyncio.wait_for(asyncio.shield(task), 60)
+        fin = A.get("fin")
+    audio, vocal = crm_finale_audio(run)
+    if fin and fin.get("audio") and os.path.exists(fin["audio"]): audio, vocal = fin["audio"], fin["vocal"]
+    if not fin:
+        alen = await asyncio.to_thread(crm_audio_seconds, audio) if audio else 0.0
+        builtin = audio == A.get("ending_mp3")
+        fin = {"kf": [], "sched": None, "total": alen if alen > 20 else 225.0, "path": None, "tl": crm_bar_timeline() if builtin else None, "builtin": builtin, "vocal": vocal}
+    vc = await crm_vc_ensure(run) if audio else None
+    if vc:
+        vc.stop(); await crm_vc_invite(run, ping=True); moved = await crm_move_members(run, crm_party(run))
+        await crm_post(run, "🎬 最終章　走馬灯", f"これが、最後の場面です。\n<#{vc.channel.id}> に集まってください。終曲「**{CRM_SONG_TITLE}**」を歌つきで流します。" + (f"\n（{moved}人をVCに移動しました）" if moved else ""), color=0x3A6EA5)
+        def joined():
+            v = run.guild.voice_client; return bool(v and v.channel and crm_humans(v.channel))
+        if not joined(): await run.wait_cond(joined, 60)
+        else: await run.wait(12)
+        vc = run.guild.voice_client if joined() else None
+    played = False
     try:
-        if vcc:
-            vc = await asyncio.wait_for(vcc.connect(timeout=25, reconnect=False, self_deaf=True), 50); await asyncio.sleep(1.5)
-            vcm = await crm_send(vcc, embed=crm_emb(f"🎬 走馬灯　― {CRM_SONG_TITLE} ―", "まもなく始まります。", 0x3A6EA5))
-        # ---- ナレーション ----
-        for k, line in enumerate(lines[:(2 if run.dry else 10)]):
-            if run.abort: break
-            await say(line)
-            if vc and k < len(files) and os.path.exists(files[k]): await crm_play(vc, files[k], 45, boost=True)
-            else: await run.wait(4.5)
-        await run.wait(2)
-        # ---- 終曲＋ライブ映像 ----
-        kf = [x for x in fin["kf"] if (not run.dry or x[0] <= 15)]
-        done = None
-        if vc and audio and not run.abort: done = crm_play_begin(vc, audio, limit=15 if run.dry else None)
-        elif audio and not vc:
-            played_file = await crm_finale_file_mode(run, fin, audio, alen)
-            if not played_file: await crm_send(run.channel, content="🎵 音声ファイルを再生して、カウントダウンに合わせてお聴きください。", files=[crm_file(open(audio, "rb").read(), "zouzai.mp3")] if os.path.getsize(audio) < 9_000_000 else None)
-            if not played_file:
-                for n in (3, 2, 1): await crm_send(run.channel, content=f"**{n}**"); await asyncio.sleep(1.0)
-        t0 = time.time()
-        for ts, jpg in ([] if played_file else kf):
-            if run.abort: break
-            delay = t0 + crm_dur(ts) - time.time()
-            if delay > 0: await asyncio.sleep(delay)
-            await push(jpg)
-        if done is not None:
-            try: await asyncio.wait_for(done.wait(), (15 if run.dry else alen + 30))
-            except asyncio.TimeoutError: pass
-        await run.wait(5)
-    except Exception as e:
-        print(f"[CRM] finale failed: {type(e).__name__}: {e}"); run.st["voice_report"] = f"失敗: {type(e).__name__}"
-        await crm_post(run, "🎬 最終章", f"うまく流れませんでした（`{type(e).__name__}`）。式はこのまま続けます。", color=0x666666)
-    finally:
         if vc:
-            with contextlib.suppress(Exception): await vc.disconnect(force=True)
-    run.st["voice_report"] = "OK（VCで流した）" if vc else run.st.get("voice_report", "")
-    credit = f"作詞・作曲　ポチ\n" + ("ボーカル　AI歌声（ボカロ風）" if vocal else "編曲　ポチ（自動作曲）")
+            lines = (T.get("narration") or [])[:(2 if run.dry else 8)]; files = A.get("narr") or []
+            for k, line in enumerate(lines):
+                if run.abort: break
+                await crm_post(run, "🎙️ ナレーション", f"「{line}」", color=0x3A6EA5)
+                v = run.guild.voice_client
+                if v and v.is_connected() and k < len(files) and os.path.exists(files[k]): await crm_play(v, files[k], 45, boost=True); await run.wait(0.8)
+                else: await run.wait(4)
+            if not run.abort: played = await crm_live_song(run, fin, audio)
+    except Exception as e:
+        print(f"[CRM] finale failed: {type(e).__name__}: {e}"); run.vc_error = f"{type(e).__name__}"
+        with contextlib.suppress(Exception):
+            if run.guild.voice_client: run.guild.voice_client.stop()
+    run.st["voice_report"] = "OK（VCで流した）" if played else (run.vc_error or "VCに人がいないため、動画で届けた")[:120]
+    if not run.abort:
+        if played: await crm_post_movie(run, fin, "🎞️ 走馬灯（保存版）", f"**{nm}** さんへ。何度でも見返せます。")
+        else:
+            ok = await crm_post_movie(run, fin, f"🎞️ 走馬灯　― {CRM_SONG_TITLE} ―", f"**{nm}** さんへ。▶️ を押して、音を出してごらんください。\n見終わったら、進行役は「次へ」を押してください。")
+            if not ok and audio and os.path.getsize(audio) < 9_500_000:
+                with open(audio, "rb") as f: data = f.read()
+                lyr = "\n".join(ln for _, ls in CRM_LYRICS for ln in ls)
+                await crm_post(run, f"🎵 終曲「{CRM_SONG_TITLE}」", lyr[:3800], files=[(data, "zouzai.mp3")], color=0x3A6EA5); ok = True
+            if ok: await run.wait(min(240, fin["total"]) + 6)
+    credit = "作詞・作曲　ポチ\n" + ("ボーカル　AI歌声（ボカロ風）" if vocal else "ボーカル　ポチの合成ボイス" if fin.get("builtin") else "編曲　ポチ")
     await crm_post(run, "🎬 Fin.", f"**{CRM_SONG_TITLE}**\n{credit}\n\n{nm} さんへ。ありがとう。いってらっしゃい。そして、おかえりなさい。", color=0x3A6EA5)
-    if fin["shots"]: run.movie_task = asyncio.create_task(crm_bg_movie(run, fin, audio))
-
-async def crm_finale_file_mode(run, fin, audio, alen):
-    """VCを使えないとき: MP4を作って投稿して見てもらう。→ 投稿できたか"""
-    if not fin["shots"]: return False
-    A = run.A; out = os.path.join(crm_work_dir(run.guild.id), "souma_live.mp4"); limit = (getattr(run.guild, "filesize_limit", None) or 10_485_760)
-    await crm_post(run, "🎞️ 映像を仕上げています", "完成まで少しお待ちください（数分かかることがあります）。", color=0x3A6EA5)
-    try: ok, err, n, dt = await asyncio.wait_for(asyncio.to_thread(crm_mv_make_video, fin["shots"], fin["total"], audio, out, fin["sched"], 20 if run.dry else None, int(limit * 0.86)), 420)
-    except Exception as e: ok, err = False, type(e).__name__
-    if ok and os.path.exists(out) and os.path.getsize(out) < limit - 200_000:
-        A["movie"] = out; await crm_post(run, f"🎞️ 走馬灯　― {CRM_SONG_TITLE} ―", f"**{run.name}** さんへ。音を出して、ごゆっくりどうぞ。", files=[(open(out, "rb").read(), "souma_toh.mp4")], color=0x3A6EA5)
-        await run.wait(min(240, fin["total"]) + 6); return True
-    print(f"[CRM] file-mode movie failed: {err}"); return False
 
 # ---------- 場面: 見送り（灯籠流し → DM → 送り出し） ----------
 async def crm_keepsake_dm(run, recipient, invite_url):
@@ -11364,10 +11762,6 @@ async def crm_send_off(run):
     if target.id == g.owner_id: return False, "相手はサーバー所有者のため、Discordの仕様でキックできません。"
     if not (me.guild_permissions.kick_members or me.guild_permissions.administrator): return False, "BOTに「メンバーをキック」権限がありません。"
     if me.top_role <= target.top_role: return False, "BOTの最上位ロールが相手より上ではないため、キックできません（サーバー設定 → ロールでBOTのロールを上へ）。"
-    mt = getattr(run, "movie_task", None)
-    if mt and not mt.done() and not run.dry:
-        await crm_send(run.channel, content="🎞️ DMに添える保存版ムービーの仕上がりを待っています（最大2分）…")
-        with contextlib.suppress(Exception): await asyncio.wait_for(asyncio.shield(mt), 120)
     invite = None
     if CRM_INVITE_ON:
         try:
@@ -11427,6 +11821,7 @@ async def sc_farewell(run):
     if run.abort: return
     gate.stop()
     if gate.result == "go":
+        run.sending = True
         ok, msg = await crm_send_off(run)
         if ok and not run.dry:
             await crm_post(run, "🕊️ 旅立ち", f"**{run.name}** さんは、みんなに見送られて旅立ちました。\n{msg}", img=png, imgname="lanterns.png", color=0xFFD27F)
@@ -11476,16 +11871,30 @@ async def crm_conduct(run, start=0):
             run.hush_prev = cv_hush.get(run.channel.id); cv_hush[run.channel.id] = time.time() + 6 * 3600
         with contextlib.suppress(Exception): run.target = await crm_get_target(run.guild)     # 再開時は開式を飛ばすので、ここで必ず取る
         run.panel = await crm_send(run.channel, embed=crm_emb(f"🎛️ 進行パネル{'（リハーサル）' if run.dry else ''}", "まもなく開式です。", 0x4CAF50, footer="進行役だけが操作できます"), view=CrmPanelView(run))
+        if start: run.participants.update({int(k): v for k, v in (st.get("participants") or {}).items()}); run.last_words = st.get("last_words", "")
+        vs = getattr(run.officiant, "voice", None)
+        if vs and vs.channel: run.vc_cid = vs.channel.id
+        if start < [s[0] for s in CRM_SCENES].index("finale"):
+            with contextlib.suppress(Exception):
+                if await crm_vc_invite(run, ping=True): await crm_move_members(run, crm_party(run)); run.bgm_task = asyncio.create_task(crm_bgm_loop(run))
+        run.movie_task = asyncio.create_task(crm_movie_refresh(run))
         for idx in range(start, len(CRM_SCENES)):
             if run.abort: break
-            key, title, fn, dwell = CRM_SCENES[idx]; run.idx = idx + 1; run.cur = title; run.skip.clear(); await crm_panel_update(run)
-            try: await fn(run)
+            key, title, fn, dwell = CRM_SCENES[idx]; run.idx = idx + 1; run.cur = title; run.key = key; run.skip.clear(); await crm_panel_update(run)
+            try:
+                while True:
+                    run.moved = False; run.scene_task = asyncio.create_task(fn(run))
+                    try: await run.scene_task; break
+                    except asyncio.CancelledError:
+                        if run.moved and not run.abort: continue      # 会場を移した: 同じ場面を移動先でやり直す
+                        run.scene_task.cancel(); raise
             except asyncio.CancelledError: raise
             except Exception as e:
                 import traceback; print(f"[CRM] scene {key} failed: {type(e).__name__}: {e}\n{traceback.format_exc()[-600:]}")
                 run.fails.append((title, type(e).__name__))
                 if not run.dry: st["fail"].append(f"{key}:{type(e).__name__}")
-            if not run.dry: st["scene"] = idx + 1; st["done"].append(key); crm_save(gid)
+            if not run.dry: st["scene"] = idx + 1; st["done"].append(key); st["participants"] = {str(k): v for k, v in run.participants.items()}; st["last_words"] = run.last_words; crm_save(gid)
+            if key == "yose": run.movie_task = asyncio.create_task(crm_movie_refresh(run))      # 当日の寄せ書きを入れて作り直す
             if dwell and not run.abort: await run.wait(dwell)
         else:
             run.cur = "終了"; run.idx = len(CRM_SCENES)
@@ -11494,7 +11903,10 @@ async def crm_conduct(run, start=0):
         import traceback; print(f"[CRM] conduct crashed: {type(e).__name__}: {e}\n{traceback.format_exc()[-800:]}")
         with contextlib.suppress(Exception): await crm_send(run.channel, content=f"⚠️ 進行中にエラーが起きました（`{type(e).__name__}`）。`!儀式 再開` で続きから進められます。")
     finally:
-        run.finished = True
+        run.finished = True; run.bgm_off = True
+        if run.bgm_task: run.bgm_task.cancel()
+        with contextlib.suppress(Exception):
+            if run.guild.voice_client: await run.guild.voice_client.disconnect(force=True)
         if not run.dry:
             if run.hush_prev is None: cv_hush.pop(run.channel.id, None)
             else: cv_hush[run.channel.id] = run.hush_prev
@@ -11530,7 +11942,7 @@ def crm_status_embed(guild):
 def crm_hub_embed(guild):
     e = crm_status_embed(guild)
     e.add_field(name="進め方（この順番で）", value="① **点検** 失敗しそうな所を先に見つける\n② **準備** 思い出集め・文章・画像・音楽・映像を作り置き（数分）\n③ **寄せ書き受付** みんなに言葉を集める（事前に！）\n④ **リハーサル** 本番と同じ流れ（キックしない）\n⑤ **本番開始** 最後に「送り出す」ボタンを押すまで何も起きません", inline=False)
-    e.add_field(name="コマンド", value="`!儀式 点検` `!儀式 準備` `!儀式 準備 曲` `!儀式 寄せ書き` `!儀式 リハーサル` `!儀式 開始` `!儀式 再開` `!儀式 中止` `!儀式 送り出し` `!儀式 状況` `!儀式 音声セットアップ`", inline=False)
+    e.add_field(name="コマンド", value="`!儀式 点検` `!儀式 準備` `!儀式 準備 曲` `!儀式 寄せ書き` `!儀式 リハーサル` `!儀式 開始` `!儀式 再開` `!儀式 中止` `!儀式 送り出し` `!儀式 移動` `!儀式 集合` `!儀式 試聴` `!儀式 状況` `!儀式 音声セットアップ`", inline=False)
     return crm_fit(e)
 
 class CrmHubView(discord.ui.View):
@@ -11545,7 +11957,7 @@ class CrmHubView(discord.ui.View):
     @discord.ui.button(label="点検", emoji="🔍", style=discord.ButtonStyle.secondary, row=0)
     async def b1(self, i, b): await self._go(i, crm_do_check)
     @discord.ui.button(label="準備", emoji="🛠️", style=discord.ButtonStyle.primary, row=0)
-    async def b2(self, i, b): await self._go(i, crm_do_prepare, False)
+    async def b2(self, i, b): await self._go(i, crm_do_prepare, None)
     @discord.ui.button(label="寄せ書き受付", emoji="📝", style=discord.ButtonStyle.success, row=0)
     async def b3(self, i, b): await self._go(i, crm_do_yose, "")
     @discord.ui.button(label="リハーサル", emoji="🎭", style=discord.ButtonStyle.secondary, row=1)
@@ -11554,6 +11966,8 @@ class CrmHubView(discord.ui.View):
     async def b5(self, i, b): await self._go(i, crm_do_start, False, False)
     @discord.ui.button(label="音声セットアップ", emoji="🔧", style=discord.ButtonStyle.secondary, row=1)
     async def b6(self, i, b): await self._go(i, crm_do_voice_setup)
+    @discord.ui.button(label="試聴", emoji="🎧", style=discord.ButtonStyle.secondary, row=2)
+    async def b7(self, i, b): await self._go(i, crm_do_listen)
 
 async def crm_post_hub(channel, user, guild):
     await crm_send(channel, embed=crm_hub_embed(guild), view=CrmHubView())
@@ -11565,7 +11979,7 @@ async def crm_do_check(cx):
     e = crm_emb("🔍 点検の結果", "\n".join(lines)[:3900], 0x4CAF50 if not bad else 0xD9534F, footer=("致命的な問題: %d件 — 直してからもう一度点検してください" % bad) if bad else "致命的な問題はありません")
     await cx.send(embed=e)
 
-async def crm_do_prepare(cx, want_song=False):
+async def crm_do_prepare(cx, want_song=None):
     g = cx.guild
     if crm_running(g.id): await cx.send(content="⚠️ 式の進行中は準備できません。"); return
     if g.id in crm_lock_prepare:
@@ -11576,7 +11990,15 @@ async def crm_do_prepare(cx, want_song=False):
         if time.time() - last[0] < 2.0: return
         last[0] = time.time()
         with contextlib.suppress(Exception): await prog.edit(content=("🛠️ " + t)[:1900])
-    rep = await crm_prepare(g, cx.channel, cx.user, progress, want_song)
+    if want_song is None: want_song = bool(ACEMUSIC_API_KEY or ACEMUSIC_CUSTOM)      # 無料キーがあれば、AIの歌声も自動で試す
+    began = time.time()
+    async def ticker():
+        while True:
+            await asyncio.sleep(10); pr = crm_prep.get(g.id) or {}
+            with contextlib.suppress(Exception): await prog.edit(content=f"🛠️ {pr.get('step', '準備中')}\n（{int(time.time() - began)}秒経過・動いています）"[:1900])
+    tk = asyncio.create_task(ticker())
+    try: rep = await crm_prepare(g, cx.channel, cx.user, progress, want_song)
+    finally: tk.cancel()
     with contextlib.suppress(Exception): await prog.delete()
     ok = crm_is_prepared(crm_state(g.id)) and not any(x.startswith("❌") for x in rep)
     e = crm_emb("🛠️ 準備が終わりました" if ok else "⚠️ 準備は完了していません", "\n".join(rep)[:3900], 0x4CAF50 if ok else 0xD9534F, footer="次は 寄せ書き受付 → リハーサル の順がおすすめです" if ok else "エラーの内容は上のとおりです。もう一度 `!儀式 準備` をお試しください")
@@ -11649,7 +12071,7 @@ async def crm_do_start(cx, dry, no_kick, resume=False):
         v = CrmAutoPrepView(cx.user.id)
         await cx.send(content="⚠️ 準備データが見つかりません。\n（準備のあとにBOTが再起動すると、消えていることがあります。`!儀式 状況` で保存の状態を確認できます）\nいま準備してから、そのまま進めますか？（数分かかります）", view=v); await v.wait()
         if not v.result: return
-        await crm_do_prepare(cx, False)
+        await crm_do_prepare(cx, None)
         if g.id in crm_lock_prepare or not crm_is_prepared(crm_state(g.id)): return
     bad, lines = await crm_preflight(g, cx.channel, cx.user)
     if bad and not (no_kick and all(("キック" in l or "ロール" in l or "所有者" in l) for l in lines if l.startswith("❌"))):
@@ -11657,8 +12079,15 @@ async def crm_do_start(cx, dry, no_kick, resume=False):
     ok_b, why = await crm_ensure_built(cx)
     if not ok_b: await cx.send(content=f"❌ 素材を作り直せませんでした（{why}）。もう一度お試しください。直らなければ `!儀式 準備` をやり直してください。"); return
     start = st["scene"] if resume and 0 < st["scene"] < len(CRM_SCENES) else 0
+    if not (crm_assets.get(g.id, {}).get("fin") or {}).get("path"):      # ムービーは本番が始まる前に作っておく
+        w = await cx.channel.send("🎬 開始前に、走馬灯ムービーを仕上げています…")
+        try: await crm_movie_make(CrmRun(g, cx.channel, cx.user, dry=True))
+        except Exception as e: print(f"[CRM] pre-start movie failed: {type(e).__name__}: {e}")
+        with contextlib.suppress(Exception): await w.delete()
+    mv_ok = bool((crm_assets.get(g.id, {}).get("fin") or {}).get("path")); vok, vwhy = crm_voice_report()
+    ready = f"\n走馬灯ムービー: {'✅ 完成済み' if mv_ok else '⚠️ 未完成（音と字幕で進みます）'}\nボイスチャット: {'✅ 使えます' if vok else '❌ ' + vwhy[:400]}"
     d = st["data"]; kind = "リハーサル" if dry else ("再開" if resume else "本番")
-    e = crm_emb(f"{'🎭' if dry else '🕯️'} {kind}を始めますか？", f"相手: **{d.get('name', '')}**\n場所: <#{cx.channel.id}>\n進行役: {crm_name(cx.user)}\n場面: {start + 1}〜{len(CRM_SCENES)}（全{len(CRM_SCENES)}場面・約{'10' if dry else '30'}分）\n寄せ書き: {len(st['yose'])}件\n"
+    e = crm_emb(f"{'🎭' if dry else '🕯️'} {kind}を始めますか？", f"相手: **{d.get('name', '')}**\n場所: <#{cx.channel.id}>\n進行役: {crm_name(cx.user)}\n場面: {start + 1}〜{len(CRM_SCENES)}（全{len(CRM_SCENES)}場面・約{'10' if dry else '30'}分）\n寄せ書き: {len(st['yose'])}件{ready}\n"
                 + ("\n**リハーサルです。** 告知もキックもデータ変更もしません。ボイスチャットだけは短く試します（進行役がVCに入っていると確認できます）。" if dry else
                    ("\n**本番です。** 最後の「送り出す」ボタン（最終確認つき）を押すまで、キックは行われません。" + ("\n※今回はキックなしの式です。" if no_kick else "")))
                 + ("\n⚠️ この部屋では式のあいだ、BOTの会話・禁忌狩り・オンライン通知が止まります。" if not dry else ""), 0xFFB347)
@@ -11674,6 +12103,26 @@ async def crm_do_start(cx, dry, no_kick, resume=False):
 
 CRM_VOICE_PKGS = ["discord.py[voice]==2.7.1", "davey>=0.1.7,<0.2", "PyNaCl", "imageio-ffmpeg", "numpy"]
 CRM_PIP_RUNNER = None        # テスト用に差し替えられる
+
+async def crm_do_gather(cx):
+    """VCに呼び直す"""
+    r = crm_runs.get(cx.guild.id); run = r if (r and not r.finished) else CrmRun(cx.guild, cx.channel, cx.user, dry=True)
+    vs = getattr(cx.user, "voice", None)
+    if vs and vs.channel: await crm_vc_ensure(run, vs.channel)
+    if await crm_vc_invite(run): await crm_move_members(run, crm_party(run))
+
+async def crm_do_listen(cx):
+    """終曲（歌声入り）と映像を、本番前に確認する"""
+    if crm_running(cx.guild.id): await cx.send(content="⚠️ 式の進行中は試聴できません。"); return
+    if not crm_is_prepared(crm_state(cx.guild.id)): await cx.send(content="⚠️ 先に `!儀式 準備` を実行してください。"); return
+    ok, why = await crm_ensure_built(cx)
+    if not ok: await cx.send(content=f"❌ {why}"); return
+    run = CrmRun(cx.guild, cx.channel, cx.user, dry=True); audio, _ = crm_finale_audio(run)
+    if await crm_post_movie(run, run.A.get("fin"), "🎧 試聴（本番の映像と歌）", "本人に見えない部屋で確認してください。"): return
+    if audio and os.path.getsize(audio) < 9_500_000:
+        with open(audio, "rb") as f: data = f.read()
+        await crm_post(run, "🎧 試聴（終曲）", "映像はまだありません。", files=[(data, "zouzai.mp3")])
+    else: await cx.send(content="⚠️ 曲がありません（numpy と ffmpeg を `!儀式 点検` で確認してください）。")
 
 async def crm_do_voice_setup(cx):
     """通話と終曲に必要な部品（PyNaCl・davey・ffmpeg・numpy）を、BOT自身がインストールして再起動する"""
@@ -11726,7 +12175,16 @@ async def crm_cmd(ctx, sub: str = "", *, rest: str = ""):
         if s in ("", "help", "ヘルプ", "案内", "panel", "パネル"): await crm_post_hub(ctx.channel, ctx.author, ctx.guild)
         elif s in ("状況", "status", "状態"): await ctx.send(embed=crm_status_embed(ctx.guild))
         elif s in ("点検", "check", "確認"): await crm_do_check(cx)
-        elif s in ("準備", "prep", "prepare"): await crm_do_prepare(cx, rest in ("曲", "song", "歌", "作曲"))
+        elif s in ("準備", "prep", "prepare"): await crm_do_prepare(cx, True if rest in ("曲", "song", "歌", "作曲") else False if rest == "曲なし" else None)
+        elif s in ("移動", "move", "場所"):
+            r = crm_runs.get(ctx.guild.id)
+            if not r or r.finished: await ctx.send("進行中の式はありません。中断した式は、続けたい部屋で `!儀式 再開` してください。")
+            else:
+                dest = ctx.message.channel_mentions[0] if ctx.message.channel_mentions else ctx.channel
+                ok, msg = await crm_move(r, dest)
+                if not ok or dest.id != ctx.channel.id: await ctx.send(msg)
+        elif s in ("集合", "vc", "通話"): await crm_do_gather(cx)
+        elif s in ("試聴", "listen", "確認曲"): await crm_do_listen(cx)
         elif s in ("寄せ書き", "yose", "寄書き"): await crm_do_yose(cx, rest)
         elif s in ("リハーサル", "rehearsal", "rh", "予行"): await crm_do_start(cx, True, False)
         elif s in ("開始", "start", "本番"): await crm_do_start(cx, False, rest in ("キックなし", "nokick", "no-kick"))
@@ -11737,7 +12195,7 @@ async def crm_cmd(ctx, sub: str = "", *, rest: str = ""):
             else: await ctx.send("進行中の式はありません。")
         elif s in ("送り出し", "sendoff", "send-off"): await crm_do_sendoff(cx)
         elif s in ("音声セットアップ", "音声", "voicesetup", "setup"): await crm_do_voice_setup(cx)
-        else: await ctx.send("使い方: `!儀式`（操作パネル）／ `点検` `準備` `寄せ書き` `リハーサル` `開始` `再開` `中止` `送り出し` `状況` `音声セットアップ`")
+        else: await ctx.send("使い方: `!儀式`（操作パネル）／ `点検` `準備` `寄せ書き` `リハーサル` `開始` `再開` `中止` `送り出し` `移動` `集合` `試聴` `状況` `音声セットアップ`")
     except Exception as e:
         print(f"[CRM] command error: {type(e).__name__}: {e}"); await ctx.send(f"⚠️ うまく実行できませんでした（`{type(e).__name__}`）。もう一度お試しください。")
 
@@ -11765,6 +12223,14 @@ async def crm_on_ready():
                 st["status"] = "paused"; crm_save(int(gid_s)); ch = bot.get_channel(int(st.get("stage_cid") or 0))
                 if ch: await crm_send(ch, content=f"⚠️ 最後の儀式が中断されていました（{st.get('scene', 0)}/{len(CRM_SCENES)}場面まで）。続きから進めるには `!儀式 再開` を実行してください。")
         except Exception as e: print(f"[CRM] resume notice failed: {e}")
+
+@bot.listen("on_voice_state_update")
+async def crm_on_voice(member, before, after):
+    try:
+        r = crm_runs.get(member.guild.id)
+        if not r or r.finished or member.id != r.officiant.id or not after.channel or before.channel == after.channel: return
+        if member.guild.voice_client and crm_vc_ok(member.guild, after.channel): await crm_vc_ensure(r, after.channel)
+    except Exception as e: print(f"[CRM] follow failed: {type(e).__name__}: {e}")
 
 @bot.listen("on_message")
 async def crm_on_message(message):
